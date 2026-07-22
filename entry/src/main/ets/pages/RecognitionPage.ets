@@ -1,6 +1,8 @@
 import { photoAccessHelper } from '@kit.MediaLibraryKit'
 import { image } from '@kit.ImageKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
+import { resourceManager } from '@kit.LocalizationKit'
+import { common } from '@kit.AbilityKit'
 import { AiEngineService } from '../services/AiEngineService'
 import { TtsService } from '../services/TtsService'
 import { DistributedService } from '../services/DistributedService'
@@ -8,6 +10,16 @@ import { DetectionResult } from '../model/DetectionResult'
 import { SceneType, SceneLabels, DangerLabels, DangerColors, DangerLevel } from '../model/SceneType'
 
 const TAG = 'RecognitionPage'
+
+// 5张Demo测试图文件名
+const DEMO_IMAGES: string[] = [
+  'demo_sidewalk.png',
+  'demo_trafficlight.png',
+  'demo_stairs.png',
+  'demo_obstacle.png',
+  'demo_vehicle.png'
+]
+const DEMO_LABELS: string[] = ['人行道', '红绿灯路口', '楼梯', '障碍物', '车辆']
 
 @Entry
 @Component
@@ -21,6 +33,7 @@ struct RecognitionPage {
   @State isProcessing: boolean = false
   @State showResult: boolean = false
   @State confidenceText: string = ''
+  @State demoIndex: number = -1  // -1 = 非demo模式
 
   private aiEngine: AiEngineService = new AiEngineService()
   private ttsService: TtsService = new TtsService()
@@ -41,22 +54,32 @@ struct RecognitionPage {
       .padding({ left: 16, right: 16 })
 
       Column() {
+        // 预览区：Demo模式显示测试图名称
         Column() {
-          Image($r('app.media.startIcon'))
-            .width(120)
-            .height(120)
-            .objectFit(ImageFit.Contain)
-            .opacity(0.3)
-
-          Text('📷 相机预览区')
-            .fontSize(18)
-            .fontColor('#999999')
-            .margin({ top: 12 })
-
-          Text('（当前版本使用相册选图模式）')
-            .fontSize(12)
-            .fontColor('#BBBBBB')
-            .margin({ top: 4 })
+          if (this.demoIndex >= 0) {
+            Text('🎬 Demo 演示模式')
+              .fontSize(16)
+              .fontColor('#1A237E')
+              .fontWeight(FontWeight.Bold)
+              .margin({ bottom: 8 })
+            Text(`测试图片 ${this.demoIndex + 1}/5: ${DEMO_LABELS[this.demoIndex]}`)
+              .fontSize(13)
+              .fontColor('#666666')
+          } else {
+            Image($r('app.media.startIcon'))
+              .width(120)
+              .height(120)
+              .objectFit(ImageFit.Contain)
+              .opacity(0.3)
+            Text('📷 相机预览区')
+              .fontSize(18)
+              .fontColor('#999999')
+              .margin({ top: 12 })
+            Text('（当前版本使用相册选图模式）')
+              .fontSize(12)
+              .fontColor('#BBBBBB')
+              .margin({ top: 4 })
+          }
         }
         .width('90%')
         .height(200)
@@ -65,34 +88,52 @@ struct RecognitionPage {
         .justifyContent(FlexAlign.Center)
         .margin({ top: 20 })
 
+        // 按钮区
         Row() {
           Button('🖼️ 相册选图')
-            .fontSize(16)
+            .fontSize(14)
             .backgroundColor('#1A237E')
             .fontColor('#FFFFFF')
             .borderRadius(8)
-            .height(48)
-            .padding({ left: 24, right: 24 })
+            .height(44)
+            .padding({ left: 16, right: 16 })
             .onClick(() => {
               this.selectFromGallery()
             })
 
-          Button('🔄 重新识别')
-            .fontSize(16)
+          Button('🎬 Demo 演示')
+            .fontSize(14)
+            .backgroundColor('#FF6D00')
+            .fontColor('#FFFFFF')
+            .borderRadius(8)
+            .height(44)
+            .padding({ left: 16, right: 16 })
+            .margin({ left: 10 })
+            .onClick(() => {
+              this.startDemo()
+            })
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .margin({ top: 14 })
+
+        Row() {
+          Button('🔄 重置')
+            .fontSize(14)
             .backgroundColor('#00C853')
             .fontColor('#FFFFFF')
             .borderRadius(8)
-            .height(48)
+            .height(44)
             .padding({ left: 24, right: 24 })
-            .margin({ left: 16 })
+            .margin({ top: 10 })
             .onClick(() => {
               this.resetResult()
             })
         }
         .width('100%')
         .justifyContent(FlexAlign.Center)
-        .margin({ top: 20 })
 
+        // 结果卡片
         if (this.showResult) {
           Column() {
             Text('识别结果')
@@ -146,10 +187,11 @@ struct RecognitionPage {
             offsetX: 0,
             offsetY: 2
           })
-          .margin({ top: 20 })
+          .margin({ top: 14 })
           .alignItems(HorizontalAlign.Start)
         }
 
+        // 状态指示
         Row() {
           Text(this.ttsStatus)
             .fontSize(13)
@@ -168,7 +210,7 @@ struct RecognitionPage {
         }
         .width('100%')
         .justifyContent(FlexAlign.Center)
-        .margin({ top: 20 })
+        .margin({ top: 14 })
       }
       .width('100%')
       .layoutWeight(1)
@@ -184,9 +226,71 @@ struct RecognitionPage {
     .backgroundColor('#FAFAFA')
   }
 
+  /** Demo演示：依次识别5张内置测试图 */
+  private async startDemo(): Promise<void> {
+    if (this.isProcessing) return
+    this.isProcessing = true
+    this.aiEngine.reset()
+    this.showResult = true
+
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext
+      const mgr: resourceManager.ResourceManager = ctx.resourceManager
+
+      for (let i: number = 0; i < DEMO_IMAGES.length; i++) {
+        this.demoIndex = i
+        this.message = `正在识别第${i + 1}/5张：${DEMO_LABELS[i]}...`
+        this.ttsStatus = '🔊 识别中...'
+        this.vibrateStatus = '📳 就绪'
+
+        // 从rawfile读取图片
+        const rawPath: string = `rawfile/${DEMO_IMAGES[i]}`
+        const data: Uint8Array = await mgr.getRawFileContent(rawPath)
+
+        // 解码并识别
+        const imageSource: image.ImageSource = image.createImageSource(data.buffer)
+        const decodeOptions: image.DecodingOptions = {
+          desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+          desiredSize: { width: 256, height: 256 }
+        }
+        const pixelMap: image.PixelMap = await imageSource.createPixelMap(decodeOptions)
+        const result: DetectionResult = this.aiEngine.detect(pixelMap)
+
+        // 更新UI
+        this.updateUIWithResult(result)
+
+        pixelMap.release()
+        imageSource.release()
+
+        // 每张显示1.5秒
+        if (i < DEMO_IMAGES.length - 1) {
+          await this.sleep(1500)
+        }
+      }
+
+      this.message = '✅ Demo 演示完成！共识别5类场景'
+      this.ttsStatus = '🔇 演示结束'
+      this.demoIndex = -1
+
+    } catch (e) {
+      hilog.error(0x0001, TAG, `Demo error: ${JSON.stringify(e)}`)
+      this.message = 'Demo 演示失败，请重试'
+      this.demoIndex = -1
+    } finally {
+      this.isProcessing = false
+    }
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise<void>((resolve: (value: void) => void) => {
+      setTimeout(() => { resolve() }, ms)
+    })
+  }
+
   private async selectFromGallery(): Promise<void> {
     try {
       this.isProcessing = true
+      this.demoIndex = -1
       this.message = '正在打开相册...'
 
       const photoPicker: photoAccessHelper.PhotoViewPicker = new photoAccessHelper.PhotoViewPicker()
@@ -220,14 +324,10 @@ struct RecognitionPage {
         desiredSize: { width: 512, height: 512 }
       }
       const pixelMap: image.PixelMap = await imageSource.createPixelMap(decodeOptions)
-
       const result: DetectionResult = this.aiEngine.detect(pixelMap)
-
       this.updateUIWithResult(result)
-
       pixelMap.release()
       imageSource.release()
-
     } catch (e) {
       hilog.error(0x0001, TAG, `Process error: ${JSON.stringify(e)}`)
       this.message = '图像分析失败，请尝试其他图片'
@@ -272,6 +372,7 @@ struct RecognitionPage {
 
   private resetResult(): void {
     this.showResult = false
+    this.demoIndex = -1
     this.sceneText = '等待识别...'
     this.dangerText = '--'
     this.dangerColor = '#888888'
