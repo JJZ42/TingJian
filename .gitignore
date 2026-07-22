@@ -1,0 +1,31 @@
+# DevEco Studio / HarmonyOS
+.idea/
+*.iml
+.gradle/
+build/
+.cxx/
+.hvigor/
+local.properties
+
+# Node / hvigor
+node_modules/
+oh_modules/
+.hvigor/
+
+# Compiled output
+entry/build/
+entry/oh_modules/
+*.hsp
+*.app
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+*.swp
+*.swo
+*~
+
+# Logs
+*.log

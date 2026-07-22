@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "视障人士场景识别助手"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "听·见主程序"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "听·见"
+    },
+    {
+      "name": "form_desc",
+      "value": "场景识别快捷卡片"
+    },
+    {
+      "name": "form_label",
+      "value": "听·见卡片"
+    },
+    {
+      "name": "read_media_permission_reason",
+      "value": "需要访问相册以选择图片进行场景识别"
+    },
+    {
+      "name": "vibrate_permission_reason",
+      "value": "需要在危险场景下通过震动提醒您"
+    }
+  ]
+}
