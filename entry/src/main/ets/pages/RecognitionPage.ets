@@ -291,6 +291,7 @@ struct RecognitionPage {
     try {
       this.isProcessing = true
       this.demoIndex = -1
+      this.aiEngine.reset()  // 清理 Demo 模式的状态污染
       this.message = '正在打开相册...'
 
       const photoPicker: photoAccessHelper.PhotoViewPicker = new photoAccessHelper.PhotoViewPicker()
