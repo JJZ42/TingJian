@@ -3,6 +3,9 @@ import { ImageFeatures, DetectionResult } from '../model/DetectionResult'
 
 /**
  * 场景分类器 — 特征→场景类型 + 危险分级 + 语义去重
+ *
+ * 规则顺序按特征优先级排列，而非阈值大小：
+ *   红绿灯 → 楼梯 → 障碍物 → 车辆 → 人行道 → 未知
  */
 export class SceneClassifier {
   private lastResult: DetectionResult | null = null
@@ -14,32 +17,42 @@ export class SceneClassifier {
     let sceneType: SceneType = SceneType.UNKNOWN
     let confidence: number = 0
 
-    if (features.edgeDensity > 0.25 &&
-      features.lowerHalfBrightness < features.upperHalfBrightness * 0.7) {
-      sceneType = SceneType.STAIRS
-      confidence = Math.min(0.9, features.edgeDensity * 2)
-    } else if (features.edgeDensity > 0.2 && features.brightnessVariance > 60) {
-      sceneType = SceneType.OBSTACLE
-      confidence = Math.min(0.85, features.edgeDensity * 1.5)
-    } else if (features.redMean > features.blueMean * 1.3 &&
-      features.redMean > 150 && features.upperHalfBrightness > 100) {
+    const mb = features.meanBrightness
+    const ed = features.edgeDensity
+    const rm = features.redMean
+    const gm = features.greenMean
+    const bm = features.blueMean
+
+    // 规则1: 红色信号 → 红绿灯（放最前，红光是强特征不应被障碍物吞掉）
+    if (rm > bm * 1.2 && rm > 130 && features.upperHalfBrightness > 80) {
       sceneType = SceneType.TRAFFIC_LIGHT
-      confidence = Math.min(0.9, (features.redMean - features.blueMean) / 100)
-    } else if (features.skinRatio > 0.05 ||
-      (features.meanBrightness > 100 && features.edgeDensity < 0.15)) {
-      sceneType = SceneType.SIDEWALK
-      confidence = features.edgeDensity < 0.1 ? 0.85 : 0.7
-    } else if (features.meanBrightness < 80 && features.edgeDensity > 0.1) {
+      confidence = Math.min(0.9, (rm - bm) / 120)
+    }
+    // 规则2: 高边缘 + 下半暗 → 楼梯
+    else if (ed > 0.25 && features.lowerHalfBrightness < features.upperHalfBrightness * 0.7) {
+      sceneType = SceneType.STAIRS
+      confidence = Math.min(0.9, ed * 2)
+    }
+    // 规则3: 高边缘 + 高方差 → 障碍物
+    else if (ed > 0.18 && features.brightnessVariance > 50) {
+      sceneType = SceneType.OBSTACLE
+      confidence = Math.min(0.85, ed * 1.5)
+    }
+    // 规则4: 极暗 + 有边缘 → 车辆
+    else if (mb < 80 && ed > 0.1) {
       sceneType = SceneType.VEHICLE
-      confidence = Math.min(0.8, 1 - features.meanBrightness / 200)
-    } else {
-      if (features.meanBrightness > 120 && features.edgeDensity < 0.12) {
-        sceneType = SceneType.SIDEWALK
-        confidence = 0.75
-      } else {
-        sceneType = SceneType.UNKNOWN
-        confidence = 0.5
-      }
+      confidence = Math.min(0.8, 1 - mb / 200)
+    }
+    // 规则5: 肤色 或 亮+平滑 → 人行道
+    else if (features.skinRatio > 0.03 ||
+      (mb > 90 && ed < 0.18)) {
+      sceneType = SceneType.SIDEWALK
+      confidence = ed < 0.12 ? 0.85 : 0.65
+    }
+    // 兜底
+    else {
+      sceneType = SceneType.UNKNOWN
+      confidence = 0.5
     }
 
     let dangerLevel: DangerLevel = SceneDefaultDanger.get(sceneType)
