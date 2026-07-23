@@ -3,6 +3,7 @@ import { image } from '@kit.ImageKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { resourceManager } from '@kit.LocalizationKit'
 import { common } from '@kit.AbilityKit'
+import { fileIo } from '@kit.CoreFileKit'
 import { AiEngineService } from '../services/AiEngineService'
 import { TtsService } from '../services/TtsService'
 import { DistributedService } from '../services/DistributedService'
@@ -319,7 +320,14 @@ struct RecognitionPage {
 
   private async processImage(uri: string): Promise<void> {
     try {
-      const imageSource: image.ImageSource = image.createImageSource(uri)
+      // 用 fileIo 读取文件字节，避免 createImageSource(uri) 在模拟器上解码失败
+      const file: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY)
+      const stat: fileIo.Stat = fileIo.statSync(file.fd)
+      const buf: ArrayBuffer = new ArrayBuffer(stat.size)
+      fileIo.readSync(file.fd, buf)
+      fileIo.closeSync(file)
+
+      const imageSource: image.ImageSource = image.createImageSource(buf)
       const decodeOptions: image.DecodingOptions = {
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
         desiredSize: { width: 512, height: 512 }
