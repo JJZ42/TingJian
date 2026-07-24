@@ -34,6 +34,7 @@ struct RecognitionPage {
   @State isProcessing: boolean = false
   @State showResult: boolean = false
   @State confidenceText: string = ''
+  @State debugInfo: string = ''
   @State demoIndex: number = -1  // -1 = 非demo模式
 
   private aiEngine: AiEngineService = new AiEngineService()
@@ -171,6 +172,12 @@ struct RecognitionPage {
               .fontColor('#999999')
               .margin({ top: 4 })
 
+            Text(this.debugInfo)
+              .fontSize(9)
+              .fontColor('#AAAAAA')
+              .margin({ top: 2 })
+              .maxLines(2)
+
             Text(this.message)
               .fontSize(14)
               .fontColor('#555555')
@@ -252,7 +259,7 @@ struct RecognitionPage {
         const imageSource: image.ImageSource = image.createImageSource(data.buffer)
         const decodeOptions: image.DecodingOptions = {
           desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
-          desiredSize: { width: 256, height: 256 }
+          desiredSize: { width: 768, height: 768 }
         }
         const pixelMap: image.PixelMap = await imageSource.createPixelMap(decodeOptions)
         const result: DetectionResult = this.aiEngine.detect(pixelMap)
@@ -330,7 +337,7 @@ struct RecognitionPage {
       const imageSource: image.ImageSource = image.createImageSource(buf)
       const decodeOptions: image.DecodingOptions = {
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
-        desiredSize: { width: 512, height: 512 }
+        desiredSize: { width: 768, height: 768 }
       }
       const pixelMap: image.PixelMap = await imageSource.createPixelMap(decodeOptions)
       const result: DetectionResult = this.aiEngine.detect(pixelMap)
@@ -353,6 +360,7 @@ struct RecognitionPage {
     this.dangerText = dangerName
     this.dangerColor = dangerColor
     this.confidenceText = `${(result.confidence * 100).toFixed(0)}%`
+    this.debugInfo = result.debugInfo
     this.showResult = true
     this.isProcessing = false
 

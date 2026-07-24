@@ -4,117 +4,110 @@ import { image } from '@kit.ImageKit'
 const TAG = 'RuleEngine'
 
 /**
- * 轻量规则引擎 — 基于图像特征分析的离线场景识别
+ * 轻量规则引擎 — 基于三段式图像特征分析的离线场景识别
+ * 上1/3→红绿灯  中1/3→路面  下1/3→障碍物/楼梯
  */
 export class RuleEngine {
   static extractFeatures(pixelMap: image.PixelMap): ImageFeatures {
-    const features = new ImageFeatures()
+    const feats = new ImageFeatures()
     try {
-      const imageInfo: image.ImageInfo = pixelMap.getImageInfoSync()
-      const width: number = imageInfo.size.width
-      const height: number = imageInfo.size.height
+      const info: image.ImageInfo = pixelMap.getImageInfoSync()
+      const w: number = info.size.width
+      const h: number = info.size.height
+      if (w === 0 || h === 0) return feats
 
-      if (width === 0 || height === 0) {
-        return features
-      }
+      const buf: ArrayBuffer = new ArrayBuffer(w * h * 4)
+      pixelMap.readPixelsToBufferSync(buf)
+      const px: Uint8Array = new Uint8Array(buf)
 
-      const buffer: ArrayBuffer = new ArrayBuffer(width * height * 4)
-      pixelMap.readPixelsToBufferSync(buffer)
-      const pixels: Uint8Array = new Uint8Array(buffer)
+      const step: number = 2
+      const h1: number = Math.floor(h / 3)         // 上段结束行
+      const h2: number = Math.floor(2 * h / 3)     // 中段结束行
+      const totalPixels: number = w * h
 
-      let totalBrightness: number = 0
-      let totalRed: number = 0
-      let totalGreen: number = 0
-      let totalBlue: number = 0
-      let upperBrightness: number = 0
-      let lowerBrightness: number = 0
-      let upperCount: number = 0
-      let lowerCount: number = 0
-      let edgeCount: number = 0
-      let skinCount: number = 0
-      const pixelCount: number = width * height
-      const halfHeight: number = Math.floor(height / 2)
-      const step: number = 4
+      // 累加器
+      let totalBri: number = 0; let totalR: number = 0; let totalG: number = 0; let totalB: number = 0
+      let topBri: number = 0; let midBri: number = 0; let botBri: number = 0
+      let topCnt: number = 0; let midCnt: number = 0; let botCnt: number = 0
+      let topRedCnt: number = 0
+      let edgeCnt: number = 0; let horiEdgeCnt: number = 0
+      let botEdgeCnt: number = 0; let botPixCnt: number = 0
+      let darkCnt: number = 0
+      let skinCnt: number = 0
 
-      for (let y: number = 0; y < height; y += step) {
-        for (let x: number = 0; x < width; x += step) {
-          const offset: number = (y * width + x) * 4
-          if (offset + 3 >= pixels.length) {
-            continue
-          }
+      for (let y: number = 0; y < h; y += step) {
+        for (let x: number = 0; x < w; x += step) {
+          const off: number = (y * w + x) * 4
+          if (off + 3 >= px.length) continue
 
-          const r: number = pixels[offset]
-          const g: number = pixels[offset + 1]
-          const b: number = pixels[offset + 2]
-          const brightness: number = 0.299 * r + 0.587 * g + 0.114 * b
+          const r: number = px[off]; const g: number = px[off + 1]; const b: number = px[off + 2]
+          const bri: number = 0.299 * r + 0.587 * g + 0.114 * b
 
-          totalBrightness += brightness
-          totalRed += r
-          totalGreen += g
-          totalBlue += b
+          totalBri += bri; totalR += r; totalG += g; totalB += b
+          if (bri < 50) darkCnt++
 
-          if (y < halfHeight) {
-            upperBrightness += brightness
-            upperCount++
-          } else {
-            lowerBrightness += brightness
-            lowerCount++
-          }
+          // 三段分区
+          if (y < h1) { topBri += bri; topCnt++; if (r > 150 && r > g + 40 && r > b + 40) topRedCnt++ }
+          else if (y < h2) { midBri += bri; midCnt++ }
+          else { botBri += bri; botCnt++; botPixCnt++ }
 
-          if (x < width - step && y < height - step) {
-            const nextX: number = (y * width + (x + step)) * 4
-            const nextY: number = ((y + step) * width + x) * 4
-            if (nextX + 3 < pixels.length && nextY + 3 < pixels.length) {
-              const dx: number = Math.abs(
-                (0.299 * pixels[nextX] + 0.587 * pixels[nextX + 1] + 0.114 * pixels[nextX + 2]) - brightness
-              )
-              const dy: number = Math.abs(
-                (0.299 * pixels[nextY] + 0.587 * pixels[nextY + 1] + 0.114 * pixels[nextY + 2]) - brightness
-              )
-              if (dx > 30 || dy > 30) {
-                edgeCount++
+          // 边缘检测
+          if (x < w - step && y < h - step) {
+            const nx: number = (y * w + (x + step)) * 4
+            const ny: number = ((y + step) * w + x) * 4
+            if (nx + 3 < px.length && ny + 3 < px.length) {
+              const rBri: number = 0.299 * px[nx] + 0.587 * px[nx + 1] + 0.114 * px[nx + 2]
+              const dBri: number = 0.299 * px[ny] + 0.587 * px[ny + 1] + 0.114 * px[ny + 2]
+              const dx: number = Math.abs(rBri - bri)
+              const dy: number = Math.abs(dBri - bri)
+              if (dx > 18 || dy > 18) {
+                edgeCnt++
+                if (dy > dx) horiEdgeCnt++  // 垂直方向梯度大→水平边缘(楼梯条纹)
+                if (y >= h2) botEdgeCnt++   // 下段边缘
               }
             }
           }
 
+          // 肤色检测
           if (r > 95 && g > 40 && b > 20 &&
             Math.max(r, g, b) - Math.min(r, g, b) > 15 &&
             Math.abs(r - g) > 15 && r > g && r > b) {
-            skinCount++
+            skinCnt++
           }
         }
       }
 
-      const sampledCount: number = Math.ceil(pixelCount / (step * step))
-      const validCount: number = sampledCount > 0 ? sampledCount : 1
+      const sampCount: number = Math.ceil(totalPixels / (step * step))
+      const valid: number = sampCount > 0 ? sampCount : 1
 
-      features.meanBrightness = totalBrightness / validCount
-      features.redMean = totalRed / validCount
-      features.greenMean = totalGreen / validCount
-      features.blueMean = totalBlue / validCount
-      features.upperHalfBrightness = upperCount > 0 ? upperBrightness / upperCount : 0
-      features.lowerHalfBrightness = lowerCount > 0 ? lowerBrightness / lowerCount : 0
-      features.edgeDensity = edgeCount / validCount
-      features.skinRatio = skinCount / validCount
+      feats.meanBrightness = totalBri / valid
+      feats.redMean = totalR / valid
+      feats.greenMean = totalG / valid
+      feats.blueMean = totalB / valid
+      feats.darkRatio = darkCnt / valid
+      feats.topThirdBrightness = topCnt > 0 ? topBri / topCnt : 0
+      feats.midThirdBrightness = midCnt > 0 ? midBri / midCnt : 0
+      feats.botThirdBrightness = botCnt > 0 ? botBri / botCnt : 0
+      feats.topThirdRedRatio = topCnt > 0 ? topRedCnt / topCnt : 0
+      feats.edgeDensity = edgeCnt / valid
+      feats.horizontalEdgeRatio = edgeCnt > 0 ? horiEdgeCnt / edgeCnt : 0
+      feats.botThirdEdgeDensity = botPixCnt > 0 ? botEdgeCnt / botPixCnt : 0
+      feats.skinRatio = skinCnt / valid
 
-      let varianceSum: number = 0
-      for (let y: number = 0; y < height; y += step) {
-        for (let x: number = 0; x < width; x += step) {
-          const offset: number = (y * width + x) * 4
-          if (offset + 2 >= pixels.length) {
-            continue
-          }
-          const brightness: number = 0.299 * pixels[offset] + 0.587 * pixels[offset + 1] + 0.114 * pixels[offset + 2]
-          const diff: number = brightness - features.meanBrightness
-          varianceSum += diff * diff
+      // 亮度方差
+      let varSum: number = 0
+      for (let y: number = 0; y < h; y += step) {
+        for (let x: number = 0; x < w; x += step) {
+          const off: number = (y * w + x) * 4
+          if (off + 2 >= px.length) continue
+          const bri: number = 0.299 * px[off] + 0.587 * px[off + 1] + 0.114 * px[off + 2]
+          const d: number = bri - feats.meanBrightness
+          varSum += d * d
         }
       }
-      features.brightnessVariance = Math.sqrt(varianceSum / validCount)
+      feats.brightnessVariance = Math.sqrt(varSum / valid)
 
-    } catch (e) {
-      // ignore
-    }
-
-    return features
+    } catch (e) { /* ignore */ }
+    return feats
   }
 }
