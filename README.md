@@ -115,7 +115,7 @@ TingJian2/
 
 ## 🚀 快速开始
 
-```
+```bash
 git clone https://github.com/JJZ42/TingJian.git
 # 用 DevEco Studio 6.1.1 打开 → Sync → Ctrl+F9 → ▶ Run → 🎬 Demo 演示
 ```
