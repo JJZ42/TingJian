@@ -13,7 +13,7 @@
 
 ## 🧠 架构
 
-`
+```
 📷 相册选图 / 🎬 Demo 模式
          ↓
    AiEngineService（统一识别接口）
@@ -27,7 +27,7 @@
   场景分类 + 危险分级 + 语义去重
     ┌───────┼───────┐
  🔊 语音播报  📳 震动  ⌚ 手表协同📋
-`
+```
 
 ---
 
@@ -61,7 +61,7 @@
 
 ## 📂 项目结构
 
-`
+```
 TingJian2/
 ├── AppScope/                    # 应用全局配置
 ├── entry/src/main/
@@ -91,7 +91,7 @@ TingJian2/
 │   │       └── profile/         # 页面路由 / 卡片配置
 │   └── module.json5             # 模块配置（权限 / Ability）
 └── build-profile.json5          # SDK 6.1.1(24)
-`
+```
 
 ---
 
@@ -115,10 +115,10 @@ TingJian2/
 
 ## 🚀 快速开始
 
-`ash
+```
 git clone https://github.com/JJZ42/TingJian.git
 # 用 DevEco Studio 6.1.1 打开 → Sync → Ctrl+F9 → ▶ Run → 🎬 Demo 演示
-`
+```
 
 ---
 
