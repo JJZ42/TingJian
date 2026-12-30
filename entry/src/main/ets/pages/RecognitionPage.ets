@@ -64,6 +64,7 @@ struct RecognitionPage {
 
   aboutToDisappear(): void {
     this.taskGuard.cancel()
+    this.isProcessing = false
     this.ttsService.shutdown()
     this.distributedService.stopVibrate()
   }

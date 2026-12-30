@@ -12,10 +12,14 @@ const PERSON_LEGACY: number = 0
  * - 状态机 FeedbackTracker 区分：未启用 / 已请求 / 播放中 / 已完成 / 已停止 / 失败；
  * - 只接受当前 requestId 的回调，旧请求的迟到回调不会污染新状态；
  * - onComplete 的 type=1 才表示「播报结束」；type=0 只是合成结束；
+ * - 新提示优先：新的 speak 会使旧请求失效并以抢占模式（queueMode=1）播报；
+ * - 引擎只创建一次：并发调用共享同一个 engineTask，页面销毁后到期的引擎会被释放；
  * - CoreSpeechKit TTS 当前不支持模拟器，引擎初始化或朗读失败会进入 FAILED 状态。
  */
 export class TtsService {
   private engine: textToSpeech.TextToSpeechEngine | null = null
+  private engineTask: Promise<textToSpeech.TextToSpeechEngine> | null = null
+  private disposed: boolean = false
   private tracker: FeedbackTracker = new FeedbackTracker()
   private seq: number = 0
   private listener: (state: FeedbackState) => void = (state: FeedbackState): void => {}
@@ -36,8 +40,12 @@ export class TtsService {
 
   /** 发起一次朗读；是否真正播完由状态机回调决定，本方法不阻塞调用方 */
   speak(text: string): void {
-    if (text === '' || this.tracker.isBusy()) {
+    if (text === '' || this.disposed) {
       return
+    }
+    // 新提示优先：旧请求立即失效，新请求以抢占模式播报
+    if (this.tracker.isBusy()) {
+      this.tracker.cancel()
     }
     this.seq = this.seq + 1
     const requestId: string = `tj-tts-${Date.now()}-${this.seq}`
@@ -56,7 +64,7 @@ export class TtsService {
         return
       }
       const extraParams: Record<string, Object> = {
-        'queueMode': 0,
+        'queueMode': 1,
         'speed': 1,
         'volume': 2,
         'pitch': 1,
@@ -82,6 +90,27 @@ export class TtsService {
     if (this.engine !== null) {
       return this.engine
     }
+    // 并发请求共享同一次引擎创建，避免快速「取消 → 重说」时创建多个引擎
+    if (this.engineTask === null) {
+      this.engineTask = this.createEngine()
+    }
+    const pending: Promise<textToSpeech.TextToSpeechEngine> = this.engineTask
+    try {
+      const engine: textToSpeech.TextToSpeechEngine = await pending
+      if (this.disposed) {
+        this.shutdownEngineQuietly(engine)
+        throw new Error('TTS service disposed')
+      }
+      this.engine = engine
+      return engine
+    } finally {
+      if (this.engineTask === pending) {
+        this.engineTask = null
+      }
+    }
+  }
+
+  private async createEngine(): Promise<textToSpeech.TextToSpeechEngine> {
     const extraParams: Record<string, Object> = {
       'style': 'interaction-broadcast',
       'locate': 'CN',
@@ -107,8 +136,15 @@ export class TtsService {
       engine = await textToSpeech.createEngine(fallback)
     }
     engine.setListener(this.buildListener())
-    this.engine = engine
     return engine
+  }
+
+  private shutdownEngineQuietly(engine: textToSpeech.TextToSpeechEngine): void {
+    try {
+      engine.shutdown()
+    } catch (e) {
+      hilog.warn(0x0001, TAG, `TTS dispose error: ${JSON.stringify(e)}`)
+    }
   }
 
   private buildListener(): textToSpeech.SpeakListener {
@@ -158,15 +194,17 @@ export class TtsService {
 
   /** 释放引擎资源（页面销毁时调用） */
   shutdown(): void {
+    this.disposed = true
     this.tracker.reset()
     if (this.engine !== null) {
+      const engine: textToSpeech.TextToSpeechEngine = this.engine
+      this.engine = null
       try {
-        this.engine.stop()
-        this.engine.shutdown()
+        engine.stop()
+        engine.shutdown()
       } catch (e) {
         hilog.error(0x0001, TAG, `TTS shutdown error: ${JSON.stringify(e)}`)
       }
-      this.engine = null
     }
   }
 

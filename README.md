@@ -149,6 +149,7 @@ TingJian2/
 - **真 TTS 接入**：`TtsService` 改用 `@kit.CoreSpeechKit` 的 `textToSpeech.createEngine`（`online: 1` 离线模式），优先音色 `person: 13`（聆小珊），失败时回退 `person: 0`；`speak()` 提交离线合成与播报。
 - **状态机驱动**：`FeedbackTracker` 把 `onStart → PLAYING`、`onComplete(type=1) → COMPLETED`、`onStop → STOPPED`、`onError → FAILED` 映射为显式状态；`onComplete(type=0)` 只代表合成结束，不提前报「已完成」。
 - **请求隔离**：每次朗读生成带时间戳与序号的 requestId，状态机只接受当前 requestId 的回调；取消 / 重置立即进入 STOPPED，终态回调被忽略。
+- **抢占与引擎复用**：新的 `speak()` 会使旧请求立即失效，并以 `queueMode: 1` 抢占播报（实时提示以最新为准）；并发请求共享同一次引擎创建（`engineTask`），页面销毁后到期的引擎会被主动释放，避免重复实例。
 - **生命周期**：页面 `aboutToAppear` 注册状态监听，`aboutToDisappear` 取消任务、释放 TTS 引擎、停止震动。
 - **平台限制**：CoreSpeechKit 的 TTS 当前不支持模拟器，引擎创建失败会显示「语音播放失败」；真实朗读效果需要在真机上验证，本机未编译运行。
 
