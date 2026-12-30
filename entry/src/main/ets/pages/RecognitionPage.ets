@@ -7,7 +7,7 @@ import { fileIo } from '@kit.CoreFileKit'
 import { AiEngineService } from '../services/AiEngineService'
 import { TtsService } from '../services/TtsService'
 import { DistributedService } from '../services/DistributedService'
-import { DetectionResult } from '../model/DetectionResult'
+import { DetectionResult, ResultStatus } from '../model/DetectionResult'
 import { SceneType, SceneLabels, DangerLabels, DangerColors, DangerLevel } from '../model/SceneType'
 
 const TAG = 'RecognitionPage'
@@ -262,7 +262,7 @@ struct RecognitionPage {
           desiredSize: { width: 768, height: 768 }
         }
         const pixelMap: image.PixelMap = await imageSource.createPixelMap(decodeOptions)
-        const result: DetectionResult = this.aiEngine.detect(pixelMap)
+        const result: DetectionResult = await this.aiEngine.detect(pixelMap)
 
         // 更新UI
         this.updateUIWithResult(result)
@@ -340,7 +340,7 @@ struct RecognitionPage {
         desiredSize: { width: 768, height: 768 }
       }
       const pixelMap: image.PixelMap = await imageSource.createPixelMap(decodeOptions)
-      const result: DetectionResult = this.aiEngine.detect(pixelMap)
+      const result: DetectionResult = await this.aiEngine.detect(pixelMap)
       this.updateUIWithResult(result)
       pixelMap.release()
       imageSource.release()
@@ -352,6 +352,29 @@ struct RecognitionPage {
   }
 
   private updateUIWithResult(result: DetectionResult): void {
+    this.debugInfo = result.debugInfo
+    this.showResult = true
+    this.isProcessing = false
+
+    // 非 OK 结果不展示场景与分数，只展示拒判/失败原因，也不请求震动
+    if (result.status !== ResultStatus.OK) {
+      const failed: boolean = result.status === ResultStatus.FAILED
+      this.sceneText = failed ? '识别失败' : '证据不足'
+      this.dangerText = DangerLabels.get(DangerLevel.UNKNOWN)
+      this.dangerColor = DangerColors.get(DangerLevel.UNKNOWN)
+      this.confidenceText = '—'
+      this.message = result.ttsText !== '' ? result.ttsText : result.reason
+      this.ttsStatus = '🔇 未播报'
+      this.vibrateStatus = '📳 未请求'
+      if (result.ttsText !== '') {
+        this.ttsStatus = '🔔 正在请求提示音...'
+        this.ttsService.speak(result.ttsText).then((requested: boolean) => {
+          this.ttsStatus = requested ? '🔔 已请求提示音' : '⚠️ 提示音未播放'
+        })
+      }
+      return
+    }
+
     const sceneName: string = SceneLabels.get(result.sceneType)
     const dangerName: string = DangerLabels.get(result.dangerLevel)
     const dangerColor: string = DangerColors.get(result.dangerLevel)
@@ -360,28 +383,24 @@ struct RecognitionPage {
     this.dangerText = dangerName
     this.dangerColor = dangerColor
     this.confidenceText = `${(result.confidence * 100).toFixed(0)}%`
-    this.debugInfo = result.debugInfo
-    this.showResult = true
-    this.isProcessing = false
 
     if (result.ttsText !== '') {
       this.message = result.ttsText
-      this.ttsStatus = '🔊 语音播报中...'
-      this.ttsService.speak(result.ttsText).then(() => {
-        this.ttsStatus = '🔇 已播报'
+      this.ttsStatus = '🔔 正在请求提示音...'
+      this.ttsService.speak(result.ttsText).then((requested: boolean) => {
+        this.ttsStatus = requested ? '🔔 已请求提示音（非语音）' : '⚠️ 提示音未播放'
       })
     } else {
-      this.message = `已识别：${sceneName}`
-      this.ttsStatus = '🔇 就绪'
+      this.message = `图像提示：${sceneName}`
+      this.ttsStatus = '🔇 冷却期内不重复提示'
     }
 
     if (result.shouldVibrate) {
-      this.vibrateStatus = '📳 震动中...'
+      this.vibrateStatus = '📳 正在请求震动...'
       const intensity: number = result.dangerLevel >= DangerLevel.DANGER ? 255 : 150
-      this.distributedService.vibrate(500, intensity)
-      setTimeout(() => {
-        this.vibrateStatus = '📳 已震动'
-      }, 600)
+      this.distributedService.vibrate(500, intensity).then((requested: boolean) => {
+        this.vibrateStatus = requested ? '📳 已请求震动' : '⚠️ 震动请求失败'
+      })
     } else {
       this.vibrateStatus = '📳 无需震动'
     }
