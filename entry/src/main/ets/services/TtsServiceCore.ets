@@ -114,9 +114,9 @@ export class TtsServiceCore {
       if (this.tracker.getRequestId() !== requestId || !this.tracker.isBusy()) {
         return
       }
-      // 先登记物理通道再调用 speak：若调用同步抛错，物理状态按“可能已启动”保守处理
-      this.engineRequestId = requestId
       engine.speak(text, requestId, 1)
+      // 只有 speak 正常提交后才登记为新的物理请求；若调用抛错，物理通道仍保留之前的请求
+      this.engineRequestId = requestId
     } catch (e) {
       if (this.tracker.onError(requestId)) {
         this.clearWatchdog()
@@ -196,12 +196,16 @@ export class TtsServiceCore {
     const physicalMatch: boolean = this.engineRequestId === requestId
     if (physicalMatch) {
       this.engineRequestId = ''
+    } else if (this.tracker.getRequestId() === this.engineRequestId && !this.tracker.mayBeActive()) {
+      // 当前登记的物理请求已报错/逻辑已终止，收到旧物理请求 A 的结束回调说明通道已空闲
+      this.engineRequestId = ''
     }
     let changed: boolean = false
     if (this.tracker.getRequestId() === requestId) {
       changed = this.tracker.onComplete(requestId)
     } else if (physicalMatch) {
-      changed = this.tracker.completeByExternal()
+      // 旧物理请求自然结束：绝不能把已取消/未派发的当前逻辑请求标为 COMPLETED
+      changed = this.tracker.markStoppedByExternal()
     }
     if (changed) {
       this.clearWatchdog()
@@ -212,6 +216,9 @@ export class TtsServiceCore {
   private handleStop(requestId: string): void {
     const physicalMatch: boolean = this.engineRequestId === requestId
     if (physicalMatch) {
+      this.engineRequestId = ''
+    } else if (this.tracker.getRequestId() === this.engineRequestId && !this.tracker.mayBeActive()) {
+      // 当前登记的物理请求已报错/逻辑已终止，旧请求的 onStop 也说明引擎已停止
       this.engineRequestId = ''
     }
     let changed: boolean = false
@@ -227,10 +234,9 @@ export class TtsServiceCore {
   }
 
   private handleError(requestId: string): void {
+    // onError 只证明请求报错，不证明硬件已经停止：不清除 engineRequestId，
+    // 保留物理通道“仍可能发声”，让 stop()/重置可以继续重试 engine.stop()。
     const physicalMatch: boolean = this.engineRequestId === requestId
-    if (physicalMatch) {
-      this.engineRequestId = ''
-    }
     let changed: boolean = false
     if (this.tracker.getRequestId() === requestId) {
       changed = this.tracker.onError(requestId)
@@ -248,7 +254,8 @@ export class TtsServiceCore {
    * - 逻辑状态在 活跃 / 停止中 / UNCONFIRMED / STOP_UNCONFIRMED 之一，或物理通道仍登记有请求时都必须处理；
    * - 只要物理通道仍可能发声（engineRequestId 非空），无论当前逻辑请求是否已派发，都要调用 engine.stop()；
    * - 物理通道空闲时可直接确认 STOPPED；物理停止抛错 → STOP_UNCONFIRMED；
-   * - 成功后等待 onStop / type=1 / onError 回执，或停止看门狗超时 → STOP_UNCONFIRMED。
+   * - 停止成功以 onStop / type=1 为证据；停止中收到 onError 只进入 STOP_UNCONFIRMED（onError 不证明硬件已停，
+   *   保留物理通道可能活跃并可重试）；看门狗超时同样 → STOP_UNCONFIRMED。
    */
   stop(): void {
     const physicalActive: boolean = this.engineRequestId !== ''

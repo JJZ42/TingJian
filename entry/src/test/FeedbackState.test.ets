@@ -72,13 +72,13 @@ export default function feedbackStateTest() {
       a.cancel();
       expect(a.onComplete('r1')).assertTrue();
       expect(a.getState()).assertEqual(FeedbackState.COMPLETED);
-      // 停止中收到错误回落：状态不可信，收敛到 FAILED
+      // 停止中收到错误回调：错误不证明硬件已停止 → STOP_UNCONFIRMED（可重试）
       const b = new FeedbackTracker();
       b.begin('r1');
       b.onStart('r1');
       b.cancel();
       expect(b.onError('r1')).assertTrue();
-      expect(b.getState()).assertEqual(FeedbackState.FAILED);
+      expect(b.getState()).assertEqual(FeedbackState.STOP_UNCONFIRMED);
     });
 
     it('unconfirmed_states_may_still_be_active', 0, () => {
@@ -110,17 +110,18 @@ export default function feedbackStateTest() {
       expect(a.markStoppedByExternal()).assertTrue();
       expect(a.getState()).assertEqual(FeedbackState.STOPPED);
 
-      const b = new FeedbackTracker();
-      b.begin('B');
-      b.cancel();
-      expect(b.completeByExternal()).assertTrue();
-      expect(b.getState()).assertEqual(FeedbackState.COMPLETED);
-
       const c = new FeedbackTracker();
       c.begin('B');
       c.cancel();
       expect(c.failByExternal()).assertTrue();
-      expect(c.getState()).assertEqual(FeedbackState.FAILED);
+      expect(c.getState()).assertEqual(FeedbackState.STOP_UNCONFIRMED);
+
+      const d = new FeedbackTracker();
+      d.begin('B');
+      d.cancel();
+      expect(d.markStopUnconfirmed()).assertTrue();
+      expect(d.failByExternal()).assertTrue();
+      expect(d.getState()).assertEqual(FeedbackState.FAILED);
     });
 
     it('cancel_before_dispatch_confirms_stopped_directly', 0, () => {

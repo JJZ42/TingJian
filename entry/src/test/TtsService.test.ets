@@ -305,7 +305,7 @@ export default function ttsServiceTest() {
       expect(core.getState()).assertEqual(FeedbackState.FAILED)
     });
 
-    it('stopping_accepts_late_type1_complete_and_error', 0, async () => {
+    it('stopping_type1_completes_and_async_error_becomes_stop_unconfirmed', 0, async () => {
       const scheduler = new FakeScheduler()
       const factory = new FakeFactory()
       const core = new TtsServiceCore(factory, scheduler, 100)
@@ -326,8 +326,79 @@ export default function ttsServiceTest() {
       const id2: string = factory2.engine.speakCalls[0]
       factory2.engine.emitStart(id2)
       core2.stop()
+      expect(factory2.engine.stopCalls).assertEqual(1)
       factory2.engine.emitError(id2)
-      expect(core2.getState()).assertEqual(FeedbackState.FAILED)
+      // 停止中的异步错误不证明硬件已停：STOP_UNCONFIRMED 且允许重试
+      expect(core2.getState()).assertEqual(FeedbackState.STOP_UNCONFIRMED)
+      core2.stop()
+      expect(factory2.engine.stopCalls).assertEqual(2)
+      expect(core2.getState()).assertEqual(FeedbackState.STOPPING)
+      factory2.engine.emitStop(id2)
+      expect(core2.getState()).assertEqual(FeedbackState.STOPPED)
+    });
+
+    it('a_playing_b_async_error_keeps_physical_and_retry_reaches_engine', 0, async () => {
+      const scheduler = new FakeScheduler()
+      const factory = new FakeFactory()
+      const core = new TtsServiceCore(factory, scheduler, 100)
+      core.speak('A')
+      await flush()
+      const idA: string = factory.engine.speakCalls[0]
+      factory.engine.emitStart(idA)
+      // 抢占发 B：speak 正常提交后平台异步报错；mock 中旧 A 仍可能活跃
+      core.speak('B')
+      await flush()
+      const idB: string = factory.engine.speakCalls[1]
+      expect(idB === idA).assertEqual(false)
+      factory.engine.emitError(idB)
+      expect(core.getState()).assertEqual(FeedbackState.FAILED)
+      // 不能因报错就认为物理已停：重置 / stop 必须再次触达引擎
+      core.stop()
+      expect(factory.engine.stopCalls).assertEqual(1)
+      // 引擎停止回执携带旧 A 的 id：清除物理不确定，但逻辑仍为 FAILED（不改写成完成）
+      factory.engine.emitStop(idA)
+      expect(core.getState()).assertEqual(FeedbackState.FAILED)
+      core.stop()
+      expect(factory.engine.stopCalls).assertEqual(1)
+    });
+
+    it('b_sync_speak_throw_keeps_old_physical_and_stop_reaches_engine', 0, async () => {
+      const scheduler = new FakeScheduler()
+      const factory = new FakeFactory()
+      const core = new TtsServiceCore(factory, scheduler, 100)
+      core.speak('A')
+      await flush()
+      const idA: string = factory.engine.speakCalls[0]
+      factory.engine.emitStart(idA)
+      factory.engine.throwOnSpeak = true
+      core.speak('B')
+      await flush()
+      expect(factory.engine.speakCalls.length).assertEqual(2)
+      expect(core.getState()).assertEqual(FeedbackState.FAILED)
+      core.stop()
+      expect(factory.engine.stopCalls).assertEqual(1)
+      factory.engine.emitStop(idA)
+      expect(core.getState()).assertEqual(FeedbackState.FAILED)
+    });
+
+    it('cancelled_b_not_completed_when_old_a_finishes', 0, async () => {
+      const scheduler = new FakeScheduler()
+      const factory = new FakeFactory()
+      const core = new TtsServiceCore(factory, scheduler, 100)
+      core.speak('A')
+      await flush()
+      const idA: string = factory.engine.speakCalls[0]
+      factory.engine.emitStart(idA)
+      // B 尚未派发就被取消
+      core.speak('B')
+      core.stop()
+      expect(factory.engine.speakCalls.length).assertEqual(1)
+      expect(core.getState()).assertEqual(FeedbackState.STOPPING)
+      // 旧 A 自然播完（type=1）：不能让被取消的 B 显示为“已完成”
+      factory.engine.emitComplete(idA, 1)
+      expect(core.getState()).assertEqual(FeedbackState.STOPPED)
+      await flush()
+      expect(factory.engine.speakCalls.length).assertEqual(1)
     });
 
     it('stale_timer_and_old_request_callbacks_do_not_affect_new_request', 0, async () => {

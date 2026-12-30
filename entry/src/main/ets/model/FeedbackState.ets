@@ -76,16 +76,6 @@ export class FeedbackTracker {
     return true
   }
 
-  /** 物理通道上另一个请求（旧请求）确认播报结束，收敛当前停止中/未确认逻辑状态 */
-  completeByExternal(): boolean {
-    if (!this.isStopping() && this.state !== FeedbackState.UNCONFIRMED &&
-      this.state !== FeedbackState.STOP_UNCONFIRMED) {
-      return false
-    }
-    this.state = FeedbackState.COMPLETED
-    return true
-  }
-
   /** 停止回执：活跃/停止中/未确认状态都收敛到 STOPPED */
   onStop(requestId: string): boolean {
     if (requestId !== this.requestId || !this.mayBeActive()) {
@@ -109,7 +99,12 @@ export class FeedbackTracker {
     if (requestId !== this.requestId || !this.mayBeActive()) {
       return false
     }
-    this.state = FeedbackState.FAILED
+    // 停止中收到错误：错误不证明硬件已停止，只能进入“停止未确认”
+    if (this.state === FeedbackState.STOPPING) {
+      this.state = FeedbackState.STOP_UNCONFIRMED
+    } else {
+      this.state = FeedbackState.FAILED
+    }
     return true
   }
 
@@ -119,7 +114,7 @@ export class FeedbackTracker {
       this.state !== FeedbackState.STOP_UNCONFIRMED) {
       return false
     }
-    this.state = FeedbackState.FAILED
+    this.state = this.isStopping() ? FeedbackState.STOP_UNCONFIRMED : FeedbackState.FAILED
     return true
   }
 
