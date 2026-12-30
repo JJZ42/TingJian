@@ -81,6 +81,17 @@ export default function feedbackStateTest() {
       expect(b.getState()).assertEqual(FeedbackState.STOP_UNCONFIRMED);
     });
 
+    it('real_stop_after_error_recovers_stopped', 0, () => {
+      const t = new FeedbackTracker();
+      t.begin('r1');
+      t.onStart('r1');
+      expect(t.onError('r1')).assertTrue();
+      expect(t.getState()).assertEqual(FeedbackState.FAILED);
+      // 同请求的真实停止回执是最终证据，应把 FAILED 收敛回 STOPPED
+      expect(t.onStop('r1')).assertTrue();
+      expect(t.getState()).assertEqual(FeedbackState.STOPPED);
+    });
+
     it('unconfirmed_states_may_still_be_active', 0, () => {
       const a = new FeedbackTracker();
       a.begin('r1');

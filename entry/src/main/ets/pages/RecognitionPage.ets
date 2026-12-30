@@ -497,6 +497,9 @@ struct RecognitionPage {
       if (result.ttsText !== '') {
         // 语音状态只由 TtsService 状态机回调更新，页面不直接写 ttsStatus
         this.ttsService.speak(result.ttsText)
+      } else {
+        // 识别失败且无新语音时，必须停止上一帧可能仍在播放的语音
+        this.ttsService.stop()
       }
       return
     }

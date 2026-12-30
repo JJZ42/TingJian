@@ -196,9 +196,6 @@ export class TtsServiceCore {
     const physicalMatch: boolean = this.engineRequestId === requestId
     if (physicalMatch) {
       this.engineRequestId = ''
-    } else if (this.tracker.getRequestId() === this.engineRequestId && !this.tracker.mayBeActive()) {
-      // 当前登记的物理请求已报错/逻辑已终止，收到旧物理请求 A 的结束回调说明通道已空闲
-      this.engineRequestId = ''
     }
     let changed: boolean = false
     if (this.tracker.getRequestId() === requestId) {
@@ -216,9 +213,6 @@ export class TtsServiceCore {
   private handleStop(requestId: string): void {
     const physicalMatch: boolean = this.engineRequestId === requestId
     if (physicalMatch) {
-      this.engineRequestId = ''
-    } else if (this.tracker.getRequestId() === this.engineRequestId && !this.tracker.mayBeActive()) {
-      // 当前登记的物理请求已报错/逻辑已终止，旧请求的 onStop 也说明引擎已停止
       this.engineRequestId = ''
     }
     let changed: boolean = false

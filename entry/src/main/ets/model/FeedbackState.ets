@@ -78,7 +78,9 @@ export class FeedbackTracker {
 
   /** 停止回执：活跃/停止中/未确认状态都收敛到 STOPPED */
   onStop(requestId: string): boolean {
-    if (requestId !== this.requestId || !this.mayBeActive()) {
+    // 真实停止回执是最终证据：即使此前已进入 FAILED（例如停止超时后先收到错误回调），
+    // 同请求的 onStop 仍应把状态收敛到 STOPPED。
+    if (requestId !== this.requestId || (!this.mayBeActive() && this.state !== FeedbackState.FAILED)) {
       return false
     }
     this.state = FeedbackState.STOPPED

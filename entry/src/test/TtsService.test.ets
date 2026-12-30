@@ -355,11 +355,55 @@ export default function ttsServiceTest() {
       // 不能因报错就认为物理已停：重置 / stop 必须再次触达引擎
       core.stop()
       expect(factory.engine.stopCalls).assertEqual(1)
-      // 引擎停止回执携带旧 A 的 id：清除物理不确定，但逻辑仍为 FAILED（不改写成完成）
+      // 旧 A 的迟到 onStop 不能清除已派发请求 B 的物理登记
       factory.engine.emitStop(idA)
       expect(core.getState()).assertEqual(FeedbackState.FAILED)
       core.stop()
+      expect(factory.engine.stopCalls).assertEqual(2)
+      // 当前物理请求 B 的停止回执才清物理并把逻辑收敛到 STOPPED
+      factory.engine.emitStop(idB)
+      expect(core.getState()).assertEqual(FeedbackState.STOPPED)
+    });
+
+    it('old_a_complete_after_b_error_keeps_physical_and_stop_reaches_engine', 0, async () => {
+      const scheduler = new FakeScheduler()
+      const factory = new FakeFactory()
+      const core = new TtsServiceCore(factory, scheduler, 100)
+      core.speak('A')
+      await flush()
+      const idA: string = factory.engine.speakCalls[0]
+      factory.engine.emitStart(idA)
+      core.speak('B')
+      await flush()
+      const idB: string = factory.engine.speakCalls[1]
+      factory.engine.emitError(idB)
+      expect(core.getState()).assertEqual(FeedbackState.FAILED)
+      // 旧 A 的迟到 type=1 完成回调不能清除 B 的物理登记
+      factory.engine.emitComplete(idA, 1)
+      expect(core.getState()).assertEqual(FeedbackState.FAILED)
+      core.stop()
       expect(factory.engine.stopCalls).assertEqual(1)
+    });
+
+    it('stop_timeout_then_error_then_real_stop_recovers_stopped', 0, async () => {
+      const scheduler = new FakeScheduler()
+      const factory = new FakeFactory()
+      const core = new TtsServiceCore(factory, scheduler, 100)
+      core.speak('A')
+      await flush()
+      const id: string = factory.engine.speakCalls[0]
+      factory.engine.emitStart(id)
+      core.stop()
+      expect(core.getState()).assertEqual(FeedbackState.STOPPING)
+      // 停止超时 → STOP_UNCONFIRMED
+      scheduler.advance(100)
+      expect(core.getState()).assertEqual(FeedbackState.STOP_UNCONFIRMED)
+      // 随后先收到错误回调 → FAILED
+      factory.engine.emitError(id)
+      expect(core.getState()).assertEqual(FeedbackState.FAILED)
+      // 真正的停止回执到达，必须把结果收敛回 STOPPED
+      factory.engine.emitStop(id)
+      expect(core.getState()).assertEqual(FeedbackState.STOPPED)
     });
 
     it('b_sync_speak_throw_keeps_old_physical_and_stop_reaches_engine', 0, async () => {
