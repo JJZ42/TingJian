@@ -325,25 +325,38 @@ struct RecognitionPage {
     }
   }
 
+  private async readImageBytes(uri: string): Promise<ArrayBuffer> {
+    const file: fileIo.File = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY)
+    try {
+      const stat: fileIo.Stat = await fileIo.stat(file.fd)
+      const buf: ArrayBuffer = new ArrayBuffer(stat.size)
+      await fileIo.read(file.fd, buf)
+      return buf
+    } finally {
+      await fileIo.close(file)
+    }
+  }
+
   private async processImage(uri: string): Promise<void> {
     try {
       // 用 fileIo 读取文件字节，避免 createImageSource(uri) 在模拟器上解码失败
-      const file: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY)
-      const stat: fileIo.Stat = fileIo.statSync(file.fd)
-      const buf: ArrayBuffer = new ArrayBuffer(stat.size)
-      fileIo.readSync(file.fd, buf)
-      fileIo.closeSync(file)
-
+      const buf: ArrayBuffer = await this.readImageBytes(uri)
       const imageSource: image.ImageSource = image.createImageSource(buf)
-      const decodeOptions: image.DecodingOptions = {
-        desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
-        desiredSize: { width: 768, height: 768 }
+      try {
+        const decodeOptions: image.DecodingOptions = {
+          desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+          desiredSize: { width: 768, height: 768 }
+        }
+        const pixelMap: image.PixelMap = await imageSource.createPixelMap(decodeOptions)
+        try {
+          const result: DetectionResult = this.aiEngine.detect(pixelMap)
+          this.updateUIWithResult(result)
+        } finally {
+          await pixelMap.release()
+        }
+      } finally {
+        await imageSource.release()
       }
-      const pixelMap: image.PixelMap = await imageSource.createPixelMap(decodeOptions)
-      const result: DetectionResult = this.aiEngine.detect(pixelMap)
-      this.updateUIWithResult(result)
-      pixelMap.release()
-      imageSource.release()
     } catch (e) {
       hilog.error(0x0001, TAG, `Process error: ${JSON.stringify(e)}`)
       this.message = '图像分析失败，请尝试其他图片'
