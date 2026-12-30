@@ -58,12 +58,69 @@ export default function feedbackStateTest() {
       expect(t.getState()).assertEqual(FeedbackState.STOPPING);
       expect(t.isStopping()).assertTrue();
       expect(t.isBusy()).assertEqual(false);
-      // 停止中迟到的 onComplete 不能宣布播完
-      expect(t.onComplete('r1')).assertEqual(false);
-      expect(t.getState()).assertEqual(FeedbackState.STOPPING);
+      expect(t.mayBeActive()).assertTrue();
       // 收到 onStop 回执才算已停止
       expect(t.onStop('r1')).assertTrue();
       expect(t.getState()).assertEqual(FeedbackState.STOPPED);
+    });
+
+    it('terminal_callbacks_during_stopping_are_real_evidence', 0, () => {
+      // 停止中收到 type=1 完成：语音确实已结束，收敛到 COMPLETED
+      const a = new FeedbackTracker();
+      a.begin('r1');
+      a.onStart('r1');
+      a.cancel();
+      expect(a.onComplete('r1')).assertTrue();
+      expect(a.getState()).assertEqual(FeedbackState.COMPLETED);
+      // 停止中收到错误回落：状态不可信，收敛到 FAILED
+      const b = new FeedbackTracker();
+      b.begin('r1');
+      b.onStart('r1');
+      b.cancel();
+      expect(b.onError('r1')).assertTrue();
+      expect(b.getState()).assertEqual(FeedbackState.FAILED);
+    });
+
+    it('unconfirmed_states_may_still_be_active', 0, () => {
+      const a = new FeedbackTracker();
+      a.begin('r1');
+      a.onStart('r1');
+      expect(a.markUnconfirmed('r1')).assertTrue();
+      expect(a.getState()).assertEqual(FeedbackState.UNCONFIRMED);
+      expect(a.mayBeActive()).assertTrue();
+      expect(a.isBusy()).assertEqual(false);
+      a.cancel();
+      expect(a.getState()).assertEqual(FeedbackState.STOPPING);
+
+      const b = new FeedbackTracker();
+      b.begin('r2');
+      b.onStart('r2');
+      b.cancel();
+      expect(b.markStopUnconfirmed()).assertTrue();
+      expect(b.getState()).assertEqual(FeedbackState.STOP_UNCONFIRMED);
+      expect(b.mayBeActive()).assertTrue();
+      b.cancel();
+      expect(b.getState()).assertEqual(FeedbackState.STOPPING);
+    });
+
+    it('external_terminal_events_converge_stopping_states', 0, () => {
+      const a = new FeedbackTracker();
+      a.begin('B');
+      a.cancel();
+      expect(a.markStoppedByExternal()).assertTrue();
+      expect(a.getState()).assertEqual(FeedbackState.STOPPED);
+
+      const b = new FeedbackTracker();
+      b.begin('B');
+      b.cancel();
+      expect(b.completeByExternal()).assertTrue();
+      expect(b.getState()).assertEqual(FeedbackState.COMPLETED);
+
+      const c = new FeedbackTracker();
+      c.begin('B');
+      c.cancel();
+      expect(c.failByExternal()).assertTrue();
+      expect(c.getState()).assertEqual(FeedbackState.FAILED);
     });
 
     it('cancel_before_dispatch_confirms_stopped_directly', 0, () => {

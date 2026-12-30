@@ -31,6 +31,8 @@ const DEMO_EXPECTED: SceneType[] = [
   SceneType.OBSTACLE,
   SceneType.VEHICLE
 ]
+/** 相册图片整文件同步读取的大小上限，超过时拒绝而不是分配超大缓冲 */
+const MAX_IMAGE_BYTES: number = 20 * 1024 * 1024
 
 @Entry
 @Component
@@ -226,6 +228,13 @@ struct RecognitionPage {
               .textAlign(TextAlign.Center)
               .maxLines(3)
 
+            Text('静态图片规则实验 · 非安全评估 · 不得作为行动依据')
+              .fontSize(12)
+              .fontColor('#555555')
+              .margin({ top: 8 })
+              .width('100%')
+              .textAlign(TextAlign.Center)
+
             if (this.demoReportText !== '') {
               Text(this.demoReportText)
                 .fontSize(12)
@@ -302,10 +311,12 @@ struct RecognitionPage {
       for (let i: number = 0; i < DEMO_IMAGES.length; i++) {
         if (!this.taskGuard.isActive(token)) return
         this.demoIndex = i
+        this.showResult = false
         this.message = `正在识别第${i + 1}/5张：${DEMO_LABELS[i]}...`
-        // 新帧开始即让上一帧的震动回执失效
+        // 新帧开始即让上一帧的震动回执失效，并停止上一帧可能仍在进行的震动
         this.feedbackFrameSeq++
         this.vibrateStatus = '📳 就绪'
+        this.distributedService.stopVibrate()
 
         // 从 rawfile 读取图片：getRawFileContent 路径相对于 resources/rawfile 根目录
         const rawPath: string = DEMO_IMAGES[i]
@@ -351,6 +362,9 @@ struct RecognitionPage {
       if (this.taskGuard.isActive(token)) {
         this.clearResultView()
         this.showError('Demo 演示失败，请重试')
+        // 中止后不得让上一帧的语音 / 震动继续
+        this.ttsService.stop()
+        this.distributedService.stopVibrate()
       }
     } finally {
       this.taskGuard.finish(token)
@@ -415,6 +429,14 @@ struct RecognitionPage {
       // 用 fileIo 读取文件字节，避免 createImageSource(uri) 在模拟器上解码失败
       file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY)
       const stat: fileIo.Stat = fileIo.statSync(file.fd)
+      if (stat.size > MAX_IMAGE_BYTES) {
+        fileIo.closeSync(file)
+        file = null
+        if (this.taskGuard.isActive(token)) {
+          this.showError('图片文件过大（上限 20 MB），请换一张较小的图片')
+        }
+        return
+      }
       const buf: ArrayBuffer = new ArrayBuffer(stat.size)
       const readLen: number = fileIo.readSync(file.fd, buf)
       if (readLen <= 0) {
@@ -486,7 +508,8 @@ struct RecognitionPage {
     this.sceneText = sceneName
     this.dangerText = dangerName
     this.dangerColor = dangerColor
-    this.confidenceText = `${(result.confidence * 100).toFixed(0)}%`
+    // 显示为 0–100 分而不是百分比，避免被误认为校准概率
+    this.confidenceText = `${(result.confidence * 100).toFixed(0)} 分`
 
     if (result.ttsText !== '') {
       this.message = result.ttsText

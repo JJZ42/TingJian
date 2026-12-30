@@ -6,18 +6,20 @@ export enum FeedbackState {
   STOPPING = 'stopping',                  // 已请求停止，等待引擎停止回执
   COMPLETED = 'completed',
   STOPPED = 'stopped',
-  STOP_UNCONFIRMED = 'stop_unconfirmed',  // 请求停止失败，硬件是否已停未知
+  STOP_UNCONFIRMED = 'stop_unconfirmed',  // 请求停止失败或超时，硬件是否已停未知
   UNCONFIRMED = 'unconfirmed',            // 超时未收到终态回调，是否播完/失败未知
   FAILED = 'failed'
 }
 
 /**
- * 反馈通道状态机：把「是否真的播完 / 是否被停止 / 是否失败 / 状态是否可信」变成显式状态，
+ * 反馈通道状态机：把「是否播完 / 是否已停 / 是否失败 / 状态是否可信」变成显式状态，
  * 并且只接受当前请求的回调，避免旧请求的迟到回调污染新状态。
- * 纯逻辑，不依赖任何鸿蒙 API，可直接离线单测。
+ * 纯逻辑，不依赖任何鸿蒙 API。
  *
- * 重要语义：cancel() 只表示「取消请求已生效」（进入 STOPPING），
- * 只有收到引擎 onStop 回执（或确认请求从未提交给引擎）才是 STOPPED。
+ * 重要语义：
+ * - cancel() 只表示「取消请求已生效」（进入 STOPPING），不等同硬件已停止；
+ * - STOPPING 期间收到 type=1 完成 / onStop / onError 都是真实终态证据，可收敛；
+ * - UNCONFIRMED / STOP_UNCONFIRMED 表示「可能仍在发声」，仍必须允许再次尝试 stop。
  */
 export class FeedbackTracker {
   private state: FeedbackState = FeedbackState.IDLE
@@ -31,7 +33,7 @@ export class FeedbackTracker {
     return this.requestId
   }
 
-  /** 是否处于「已请求 / 播放中」的活跃状态 */
+  /** 处于「已请求 / 播放中」的活跃状态（允许开始新请求的判据仍是 !isBusy()） */
   isBusy(): boolean {
     return this.state === FeedbackState.REQUESTED || this.state === FeedbackState.PLAYING
   }
@@ -40,7 +42,14 @@ export class FeedbackTracker {
     return this.state === FeedbackState.STOPPING
   }
 
-  /** 发起新请求；上一次请求仍处于请求中或播放中时返回 false；停止中/已结束允许新请求 */
+  /** 是否仍有可能在发声 / 需要继续尝试停止（含各未确认状态） */
+  mayBeActive(): boolean {
+    return this.state === FeedbackState.REQUESTED || this.state === FeedbackState.PLAYING ||
+      this.state === FeedbackState.STOPPING || this.state === FeedbackState.UNCONFIRMED ||
+      this.state === FeedbackState.STOP_UNCONFIRMED
+  }
+
+  /** 发起新请求；上一次请求仍处于「已请求/播放中」时返回 false */
   begin(requestId: string): boolean {
     if (this.isBusy()) {
       return false
@@ -58,24 +67,38 @@ export class FeedbackTracker {
     return true
   }
 
+  /** 播报结束（type=1）：无论当前是活跃、停止中还是未确认，都是真实终态证据 */
   onComplete(requestId: string): boolean {
-    if (requestId !== this.requestId) {
-      return false
-    }
-    if (!this.isBusy() && this.state !== FeedbackState.UNCONFIRMED) {
+    if (requestId !== this.requestId || !this.mayBeActive()) {
       return false
     }
     this.state = FeedbackState.COMPLETED
     return true
   }
 
-  /** 正常播放中被停止，或停止回执到达（STOPPING → STOPPED） */
-  onStop(requestId: string): boolean {
-    if (requestId !== this.requestId) {
+  /** 物理通道上另一个请求（旧请求）确认播报结束，收敛当前停止中/未确认逻辑状态 */
+  completeByExternal(): boolean {
+    if (!this.isStopping() && this.state !== FeedbackState.UNCONFIRMED &&
+      this.state !== FeedbackState.STOP_UNCONFIRMED) {
       return false
     }
-    if (!this.isBusy() && this.state !== FeedbackState.STOPPING &&
-      this.state !== FeedbackState.STOP_UNCONFIRMED && this.state !== FeedbackState.UNCONFIRMED) {
+    this.state = FeedbackState.COMPLETED
+    return true
+  }
+
+  /** 停止回执：活跃/停止中/未确认状态都收敛到 STOPPED */
+  onStop(requestId: string): boolean {
+    if (requestId !== this.requestId || !this.mayBeActive()) {
+      return false
+    }
+    this.state = FeedbackState.STOPPED
+    return true
+  }
+
+  /** 物理通道确认停止（可能对应旧请求），收敛当前停止中/未确认逻辑状态 */
+  markStoppedByExternal(): boolean {
+    if (!this.isStopping() && this.state !== FeedbackState.UNCONFIRMED &&
+      this.state !== FeedbackState.STOP_UNCONFIRMED) {
       return false
     }
     this.state = FeedbackState.STOPPED
@@ -83,24 +106,31 @@ export class FeedbackTracker {
   }
 
   onError(requestId: string): boolean {
-    if (requestId !== this.requestId) {
-      return false
-    }
-    if (!this.isBusy() && this.state !== FeedbackState.UNCONFIRMED) {
+    if (requestId !== this.requestId || !this.mayBeActive()) {
       return false
     }
     this.state = FeedbackState.FAILED
     return true
   }
 
-  /** 发出取消请求：先进入 STOPPING，等待引擎回执或超时 */
+  /** 物理通道报错（可能对应旧请求），收敛当前停止中/未确认逻辑状态 */
+  failByExternal(): boolean {
+    if (!this.isStopping() && this.state !== FeedbackState.UNCONFIRMED &&
+      this.state !== FeedbackState.STOP_UNCONFIRMED) {
+      return false
+    }
+    this.state = FeedbackState.FAILED
+    return true
+  }
+
+  /** 发出取消/停止请求：活跃或未确认状态 → STOPPING（等待回执或超时） */
   cancel(): void {
-    if (this.isBusy()) {
+    if (this.mayBeActive()) {
       this.state = FeedbackState.STOPPING
     }
   }
 
-  /** 请求尚未提交给引擎时的取消：无需等待回执，直接 STOPPED */
+  /** 确认物理通道没有可能正在播放的请求时的取消：直接 STOPPED */
   confirmStopped(): boolean {
     if (this.state !== FeedbackState.STOPPING) {
       return false
@@ -109,7 +139,7 @@ export class FeedbackTracker {
     return true
   }
 
-  /** 引擎 stop() 抛错：硬件是否已停止未知 */
+  /** 引擎 stop() 抛错：硬件是否已停未知 */
   markStopUnconfirmed(): boolean {
     if (this.state !== FeedbackState.STOPPING) {
       return false

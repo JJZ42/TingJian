@@ -136,7 +136,7 @@ Demo 是固定合成图的流程演示，不代表真实环境识别能力；`ge
 - **去重修复**：去重从 `SceneClassifier` 拆到 `ResultDedup`；同一事件（状态 + 场景 + 规则等级）在 2000 ms 冷却期内只提示一次，后续帧返回静默副本；场景变化或规则等级升高立即提示。
 - **规则提示文案**：`DangerLabels` 不再输出「低风险/注意/警告/危险」这类世界风险结论，改为「未命中高风险规则 / 命中注意规则 / 命中警告规则 / 命中危险规则 / 未评估」；界面「置信度」改为「规则匹配分数」，明确它只是启发式分支公式的得分，不是校准概率；页面标签为「规则提示」。
 - **反馈状态**：`TtsService` 接入 CoreSpeechKit 离线 TTS，`FeedbackTracker` 区分 未启用 / 已请求 / 播放中 / 停止中 / 已完成 / 已停止 / 停止未确认 / 状态未确认 / 失败；`DistributedService.vibrate` 返回是否成功发起请求，stopVibrate 异步等待并捕获失败。状态栏不再用 600 ms 定时器伪造「已震动」。
-- **测试**：新增 hypium 本地单测 39 项（`FeatureExtractor` 4、`SceneClassifier` 8、`ResultDedup` 7、`TaskGuard` 5、`DemoReport` 4、`FeedbackTracker` 11），加原模板 1 项；本机 API 24 工具链实测 **40/40 通过、0 失败**。
+- **测试**：新增 hypium 本地单测 56 项（`FeatureExtractor` 4、`SceneClassifier` 8、`ResultDedup` 7、`TaskGuard` 5、`DemoReport` 4、`FeedbackTracker` 14、`TtsServiceCore` 10、`VibrationCore` 4），加原模板 1 项；本机 API 24 工具链实测 **57/57 通过、0 失败**。其中 TTS 服务核心用假引擎 + 假时钟、震动核心用假平台端口做服务级测试，详见「第二轮复核修复」。
 
 ### 任务状态与 Demo 对照（2026-12-29 第二批）
 
@@ -145,14 +145,16 @@ Demo 是固定合成图的流程演示，不代表真实环境识别能力；`ge
 - **资源清理**：Demo 每帧的 `PixelMap` / `ImageSource` 用 `finally` 释放；相册路径检查实际读取字节数，文件句柄、`ImageSource`、`PixelMap` 统一在 `finally` 中清理。
 - **Demo 对照**：`DemoReport` 记录每条「期望 → 实测」与是否命中，结束语改为实际统计，不再固定宣称「共识别 5 类场景」。
 - **错误可见**：打开相册失败、分析失败、Demo 失败通过独立的提示文本显示，不再依赖结果卡是否出现；首次操作失败也可见。
-- **回调守卫**：语音状态只由 `TtsService` 的状态回调写入页面（页面不再直接写 `ttsStatus`）；`FeedbackTracker` 按 requestId 过滤旧请求回调。震动回调同时校验任务令牌与**帧令牌**（`feedbackFrameSeq`），旧帧回执不能覆盖新帧；`DistributedService` 用串行队列 + 世代号保证被覆盖的旧 start 会被撤销、旧 stop 不影响其后的新震动。
+- **回调守卫**：语音状态只由 `TtsService` 的状态回调写入页面（页面不再直接写 `ttsStatus`）；`FeedbackTracker` 按 requestId 过滤旧请求回调。震动回调同时校验任务令牌与**帧令牌**（`feedbackFrameSeq`），旧帧回执不能覆盖新帧；`DistributedService` 把 start/stop 串行排队并用世代号在平台正常返回时尝试撤销被覆盖的旧 start，旧 stop 排在旧操作之后；平台拒绝或挂起时无法保证物理停止。
 
 ### 语音反馈通道（2026-12-29 第三批）
 
-- **离线 TTS 接口接入（真机播放待验证）**：`TtsService` 使用 `@kit.CoreSpeechKit` 的 `textToSpeech.createEngine`（`online: 1` 离线模式），优先音色 `person: 13`（聆小珊），失败时回退 `person: 0`；`speak()` 提交离线合成与播报。`onComplete(type=0)` 只代表合成结束，`type=1` 才表示播报结束。
+- **分层（便于服务级测试）**：`TtsServiceCore` 是纯 ArkTS 服务核心（假引擎/假时钟可测），`TtsService` 只做 CoreSpeechKit 适配与日志；`DistributedService` + `VibrationCore` 同理。
+- **离线 TTS 接口接入（真机播放待验证）**：适配层使用 `@kit.CoreSpeechKit` 的 `textToSpeech.createEngine`（`online: 1` 离线模式），优先音色 `person: 13`（聆小珊），失败时回退 `person: 0`；`speak()` 提交离线合成与播报。`onComplete(type=0)` 只代表合成结束，`type=1` 才表示播报结束。
 - **状态机驱动**：`FeedbackTracker` 把 `onStart → PLAYING`、`onComplete(type=1) → COMPLETED`、`onStop → STOPPED`、`onError → FAILED` 映射为显式状态；页面状态只来源于 `TtsService` 的 listener。Demo 结束只写进度摘要，不再覆盖语音状态。
-- **取消与停止区分**：`cancel()` 先进入 `STOPPING`（取消请求已生效，不等同硬件已停）；请求尚未提交给引擎时直接 `confirmStopped()`；已提交则调用 `engine.stop()` 并等待 `onStop` 回执进入 `STOPPED`；`stop()` 抛错进入 `STOP_UNCONFIRMED`。15 s 看门狗在缺少终态回调时显示 `UNCONFIRMED / STOP_UNCONFIRMED`（不宣布播完/失败），后续迟到的合法回调仍可修正状态。旧 requestId 的回调一律忽略。
-- **抢占与引擎复用**：新的 `speak()` 会使旧请求立即失效，并以 `queueMode: 1` 抢占播报（实时提示以最新为准）；并发请求共享同一次引擎创建（`engineTask`），`setListener` 抛错时释放刚创建的引擎，页面销毁后到期的引擎会被主动释放、listener 解绑。
+- **逻辑通道与物理通道分离**：`engineRequestId` 单独记录最后一次真正提交给引擎、尚未终结的请求；逻辑上的新请求 B 尚未派发就被取消时，只要物理通道仍可能是旧请求 A，`stop()` 仍会调用 `engine.stop()`，并等待 `onStop/type=1/onError` 回执收敛。
+- **看门狗与停止语义**：`speak` 时武装终态看门狗；`onStart` 重新武装而非清除；`stop` 从停止动作开始单独计时停止看门狗；超时只进入 `UNCONFIRMED / STOP_UNCONFIRMED`（不宣布播完/失败），timer 带世代号防止旧回调影响新状态。`STOPPING` 期间收到 type=1 完成 / onStop / onError 都按真实终态收敛；`UNCONFIRMED / STOP_UNCONFIRMED` 仍视为可能发声，`stop()` 会重试触达引擎。旧 requestId 回调不影响新请求。
+- **抢占与引擎复用**：新的 `speak()` 会使旧请求立即失效，并以 `queueMode: 1` 抢占播报（实时提示以最新为准）；并发请求共享同一次引擎创建，只有唯一创建者负责发布/释放引擎（页面销毁后到期的引擎只 shutdown 一次），销毁后不再尝试回退音色，`setListener` 抛错时释放刚创建的引擎。
 - **生命周期**：页面 `aboutToAppear` 注册状态监听，`aboutToDisappear` 取消任务、复位忙碌标记、释放 TTS 引擎、停止震动；进入后台/页面隐藏不等于组件销毁，后台暂停规则尚未实现。
 - **平台限制**：CoreSpeechKit 的 TTS 当前不支持模拟器，引擎创建失败会显示「语音播放失败」；API 24 编译与本地 Hypium 已通过，真机朗读、`onComplete` 回调时序与抢占行为仍需真机验证。
 
@@ -163,7 +165,18 @@ Demo 是固定合成图的流程演示，不代表真实环境识别能力；`ge
 - **语音状态单一事实来源**：删除页面里所有直接写 `ttsStatus` 的语句（识别中/未播报/冷却/演示结束/就绪等）；状态只由 `TtsService` 回调驱动。新任务开始与重置都会 `ttsService.stop()` 并在需要时清空旧结果卡。
 - **震动**：新增帧令牌与任务令牌双重守卫；`DistributedService` 震动 start/stop 串行化 + 世代号，`stopVibrate` 改为 `async` 并捕获拒绝；新结果不请求震动或拒判时会停止旧震动。
 - **TTS 取消/停止/生命周期**：见第三批说明（`STOPPING`、`STOP_UNCONFIRMED`、`UNCONFIRMED`、看门狗、setListener 失败释放、shutdown 分离 stop/shutdown）。
-- **已知未做（保留声明）**：规则引擎仍是启发式、未接入模型；三段灰带仍判「红绿灯·命中注意规则」；`TaskGuard` 只丢弃迟到 UI 回写，未来真正异步/可取消的模型引擎需要自己的取消协议；相册同步读取整文件没有大小上限；Demo 某帧读/解码抛错会走外层 catch 中止且不计入该帧报告；应用前后台暂停规则未实现。真机渲染、读屏、真实声音/振动/TTS 未验证。
+- **已知未做（保留声明）**：规则引擎仍是启发式、未接入模型；三段灰带仍判「红绿灯·命中注意规则」；`TaskGuard` 只丢弃迟到 UI 回写，未来真正异步/可取消的模型引擎需要自己的取消协议；相册整文件同步读取已设置 **20 MB** 上限（超出直接拒绝并提示），但仍是同步读取，大文件可能阻塞主线程；Demo 某帧读/解码抛错会中止整轮并停止旧语音/震动，但不会写入该帧 FAILED 统计；应用前后台暂停规则未实现。真机渲染、读屏、真实声音/振动/TTS 未验证。
+
+### 第二轮复核修复（2026-12-29 行简第二轮，服务级模拟引擎测试）
+
+- **看门狗**：`onStart` 仅重启终态看门狗、不再清除；`stop` 独立重启停止看门狗；timer 带 generation，旧 timer 不影响新请求。覆盖：onStart 后丢终态 → `UNCONFIRMED`；stop 后无 onStop → `STOP_UNCONFIRMED`。
+- **未确认仍可停止**：新增 `mayBeActive()`；`stop()` 对 `UNCONFIRMED / STOP_UNCONFIRMED` 也回到 `STOPPING` 并重试触达 `engine.stop()`；停止抛错可再次重试。
+- **物理/逻辑分离**：A 播放中发起 B、B 未派发即被取消时，仍调用 `engine.stop()`；旧物理请求 A 的 `onStop / type=1 / onError` 可收敛当前停止中状态，且旧 requestId 不影响新请求。
+- **终态语义**：`STOPPING` 收到 type=1 完成收敛为 `COMPLETED`；收到 onError 收敛为 `FAILED`；`STOP_UNCONFIRMED / UNCONFIRMED` 的迟到合法回调可修正状态。
+- **引擎生命周期**：引擎创建改为唯一所有者（`factory.create(...).then` 内部发布/释放），并发等待者不再各自 shutdown；销毁后不再创建回退音色；`setListener` 失败 shutdown 一次并置 `FAILED`。
+- **Demo 中止/切帧**：新帧开始隐藏上一帧结果卡并停止上一帧震动；Demo 失败 catch 中显式 `ttsService.stop()` 与 `stopVibrate()`。渐进 Demo 允许上一帧语音在新结果抢占前继续播放，新一轮结果会以 `queueMode=1` 抢占。
+- **页面语义补充**：规则匹配分数显示为 0–100 分（非百分比）；结果卡内加入「静态图片规则实验 · 非安全评估 · 不得作为行动依据」；`string.json` 权限原因与卡片副标题去掉旧宣称。
+- **平台限制（不变）**：CoreSpeechKit TTS 不支持模拟器；震动串行队列在平台拒绝或挂起时无法保证物理停止（挂起会阻塞队列），真机行为仍需验收。
 
 ### 仍未解决（如实声明）
 
@@ -177,8 +190,9 @@ Demo 是固定合成图的流程演示，不代表真实环境识别能力；`ge
 
 - 工具链：DevEco Studio 自带 Node / Hvigor / JBR + HarmonyOS 6.1.1 Release SDK 6.1.1.125（API 24）。
 - 构建：`hvigorw clean assembleHap --mode module -p product=default -p module=entry@default --no-daemon` → **BUILD SUCCESSFUL**（生成未签名 HAP；未安装到设备）。
-- 单测：`hvigorw test --mode module -p module=entry@default --no-daemon` → **Tests run: 40, Failure: 0, Error: 0, Pass: 40, Ignore: 0**（含新增 39 项与模板 1 项）。
-- 说明：以上为本机工具链实测；测试运行在宿主环境，不覆盖 `RecognitionPage` / `TtsService` / `RuleEngine` / `DistributedService` 的设备行为。
+- 单测：`hvigorw test --mode module -p module=entry@default --no-daemon` → **Tests run: 57, Failure: 0, Error: 0, Pass: 57, Ignore: 0**（含新增 56 项与模板 1 项）。
+- 服务级测试：`TtsService.test.ets` 用 `FakeEngine` + `FakeScheduler` 注入 `TtsServiceCore`，覆盖 onStart 丢终态、stop 无回执、未确认重试、A/B 物理逻辑分离、共享 pending create 销毁只 shutdown 一次、setListener 失败释放、停止中终态、旧 timer/id 隔离等 10 条；`VibrationCore.test.ets` 用假端口覆盖正常、拒绝、延迟撤销等 4 条。
+- 说明：以上为本机工具链实测；测试运行在宿主环境，仍不覆盖 `RecognitionPage` 页面运行时与真机硬件行为。
 
 ---
 
