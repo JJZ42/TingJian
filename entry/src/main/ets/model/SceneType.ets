@@ -34,10 +34,11 @@ export class SceneLabels {
 export class DangerLabels {
   static get(level: DangerLevel): string {
     switch (level) {
-      case DangerLevel.SAFE: return '低风险'
-      case DangerLevel.CAUTION: return '注意'
-      case DangerLevel.WARNING: return '警告'
-      case DangerLevel.DANGER: return '危险'
+      // 文案只描述规则命中结果，不冒充真实世界的安全/风险结论
+      case DangerLevel.SAFE: return '未命中高风险规则'
+      case DangerLevel.CAUTION: return '命中注意规则'
+      case DangerLevel.WARNING: return '命中警告规则'
+      case DangerLevel.DANGER: return '命中危险规则'
       case DangerLevel.UNKNOWN: return '未评估'
       default: return '未评估'
     }

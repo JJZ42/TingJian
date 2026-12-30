@@ -54,6 +54,7 @@ struct RecognitionPage {
   private distributedService: DistributedService = new DistributedService()
   private taskGuard: TaskGuard = new TaskGuard()
   private demoReport: DemoReport = new DemoReport()
+  private feedbackFrameSeq: number = 0
 
   aboutToAppear(): void {
     this.ttsService.setStateListener((state: FeedbackState): void => {
@@ -196,7 +197,7 @@ struct RecognitionPage {
             .margin({ top: 4 })
 
             Row() {
-              Text('🛡️ 危险等级：')
+              Text('🧪 规则提示：')
                 .fontSize(16)
                 .fontColor('#333333')
               Text(this.dangerText)
@@ -207,7 +208,7 @@ struct RecognitionPage {
             .width('100%')
             .margin({ top: 4 })
 
-            Text(`置信度：${this.confidenceText}`)
+            Text(`规则匹配分数：${this.confidenceText}`)
               .fontSize(12)
               .fontColor('#999999')
               .margin({ top: 4 })
@@ -272,7 +273,7 @@ struct RecognitionPage {
       .layoutWeight(1)
       .padding({ left: 20, right: 20 })
 
-      Text('听·见 — 用AI为视障人士装上一双眼睛')
+      Text('听·见 · 静态图片规则原型（非安全评估）')
         .fontSize(11)
         .fontColor('#AAAAAA')
         .margin({ bottom: 12 })
@@ -287,11 +288,12 @@ struct RecognitionPage {
     const token: number = this.taskGuard.tryBegin()
     if (token < 0) return
     this.isProcessing = true
-    this.noticeText = ''
     this.aiEngine.reset()
-    this.showResult = true
+    this.clearResultView()
     this.demoReport = new DemoReport()
-    this.demoReportText = ''
+    // 新任务开始前停止上一任务的语音与震动；语音状态由 TtsService 回调更新
+    this.ttsService.stop()
+    this.distributedService.stopVibrate()
 
     try {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext
@@ -301,11 +303,12 @@ struct RecognitionPage {
         if (!this.taskGuard.isActive(token)) return
         this.demoIndex = i
         this.message = `正在识别第${i + 1}/5张：${DEMO_LABELS[i]}...`
-        this.ttsStatus = '🔊 识别中...'
+        // 新帧开始即让上一帧的震动回执失效
+        this.feedbackFrameSeq++
         this.vibrateStatus = '📳 就绪'
 
-        // 从rawfile读取图片
-        const rawPath: string = `rawfile/${DEMO_IMAGES[i]}`
+        // 从 rawfile 读取图片：getRawFileContent 路径相对于 resources/rawfile 根目录
+        const rawPath: string = DEMO_IMAGES[i]
         const data: Uint8Array = await mgr.getRawFileContent(rawPath)
         if (!this.taskGuard.isActive(token)) return
 
@@ -341,14 +344,13 @@ struct RecognitionPage {
       if (!this.taskGuard.isActive(token)) return
       this.message = `Demo 演示完成：${this.demoReport.summary()}`
       this.demoReportText = this.demoReport.reportText()
-      this.ttsStatus = '🔇 演示结束'
       this.demoIndex = -1
 
     } catch (e) {
       hilog.error(0x0001, TAG, `Demo error: ${JSON.stringify(e)}`)
       if (this.taskGuard.isActive(token)) {
+        this.clearResultView()
         this.showError('Demo 演示失败，请重试')
-        this.demoIndex = -1
       }
     } finally {
       this.taskGuard.finish(token)
@@ -368,11 +370,11 @@ struct RecognitionPage {
     const token: number = this.taskGuard.tryBegin()
     if (token < 0) return
     this.isProcessing = true
-    this.noticeText = ''
-    this.demoIndex = -1
-    this.demoReport = new DemoReport()
-    this.demoReportText = ''
     this.aiEngine.reset()  // 清理 Demo 模式的状态污染
+    this.clearResultView()
+    this.demoReport = new DemoReport()
+    this.ttsService.stop()
+    this.distributedService.stopVibrate()
     this.message = '正在打开相册...'
     try {
       const photoPicker: photoAccessHelper.PhotoViewPicker = new photoAccessHelper.PhotoViewPicker()
@@ -384,7 +386,7 @@ struct RecognitionPage {
       // 选择期间被重置 / 取消：丢弃本次结果
       if (!this.taskGuard.isActive(token)) return
       if (result.photoUris.length === 0) {
-        this.message = '未选择图片，请重试'
+        this.noticeText = '未选择图片，请重试'
         return
       }
 
@@ -456,6 +458,7 @@ struct RecognitionPage {
   }
 
   private updateUIWithResult(result: DetectionResult, token: number): void {
+    const frameId: number = this.feedbackFrameSeq
     this.debugInfo = result.debugInfo
     this.showResult = true
 
@@ -467,10 +470,10 @@ struct RecognitionPage {
       this.dangerColor = DangerColors.get(DangerLevel.UNKNOWN)
       this.confidenceText = '—'
       this.message = result.ttsText !== '' ? result.ttsText : result.reason
-      this.ttsStatus = '🔇 未播报'
       this.vibrateStatus = '📳 未请求'
+      this.distributedService.stopVibrate()
       if (result.ttsText !== '') {
-        // 状态由 TtsService 状态机回调更新（已请求 → 播放中 → 已完成 / 失败 / 已停止）
+        // 语音状态只由 TtsService 状态机回调更新，页面不直接写 ttsStatus
         this.ttsService.speak(result.ttsText)
       }
       return
@@ -489,21 +492,37 @@ struct RecognitionPage {
       this.message = result.ttsText
       this.ttsService.speak(result.ttsText)
     } else {
-      this.message = `图像提示：${sceneName}`
-      this.ttsStatus = '🔇 冷却期内不重复提示'
+      this.message = `图像提示：${sceneName}（冷却期内不重复朗读）`
     }
 
     if (result.shouldVibrate) {
       this.vibrateStatus = '📳 正在请求震动...'
       const intensity: number = result.dangerLevel >= DangerLevel.DANGER ? 255 : 150
-      this.distributedService.vibrate(500, intensity).then((requested: boolean) => {
-        if (this.taskGuard.isCurrent(token)) {
+      this.distributedService.vibrate(500, intensity).then((requested: boolean): void => {
+        // 任务令牌 + 帧令牌双重守卫：旧帧的回执不能覆盖新帧
+        if (this.taskGuard.isCurrent(token) && frameId === this.feedbackFrameSeq) {
           this.vibrateStatus = requested ? '📳 已请求震动' : '⚠️ 震动请求失败'
         }
       })
     } else {
       this.vibrateStatus = '📳 无需震动'
+      this.distributedService.stopVibrate()
     }
+  }
+
+  /** 新任务开始或失败时清空上一次结果演示，避免旧场景 / 旧等级继续展示 */
+  private clearResultView(): void {
+    this.showResult = false
+    this.demoIndex = -1
+    this.demoReportText = ''
+    this.noticeText = ''
+    this.sceneText = '等待识别...'
+    this.dangerText = '--'
+    this.dangerColor = '#888888'
+    this.confidenceText = ''
+    this.debugInfo = ''
+    this.feedbackFrameSeq++
+    this.vibrateStatus = '📳 未请求'
   }
 
   /** 操作 / 错误提示：独立于结果卡显示，首次操作失败也可见 */
@@ -517,8 +536,11 @@ struct RecognitionPage {
     switch (state) {
       case FeedbackState.REQUESTED: return '🔊 已请求语音'
       case FeedbackState.PLAYING: return '🔊 语音播放中'
+      case FeedbackState.STOPPING: return '🔇 正在停止语音'
       case FeedbackState.COMPLETED: return '🔇 语音已播完'
       case FeedbackState.STOPPED: return '🔇 语音已停止'
+      case FeedbackState.STOP_UNCONFIRMED: return '⚠️ 停止未确认'
+      case FeedbackState.UNCONFIRMED: return '⚠️ 语音状态未确认'
       case FeedbackState.FAILED: return '⚠️ 语音播放失败'
       case FeedbackState.IDLE: return '🔇 未启用'
       default: return '🔇 未启用'
@@ -529,21 +551,10 @@ struct RecognitionPage {
     // 取消在途任务：旧令牌立即失效，任何后续异步回调不再能写 UI
     this.taskGuard.cancel()
     this.isProcessing = false
-    this.showResult = false
-    this.demoIndex = -1
     this.demoReport = new DemoReport()
-    this.demoReportText = ''
-    this.noticeText = ''
-    this.sceneText = '等待识别...'
-    this.dangerText = '--'
-    this.dangerColor = '#888888'
-    this.confidenceText = ''
-    this.debugInfo = ''
+    this.clearResultView()
     this.message = '点击下方按钮开始场景识别'
-    this.ttsStatus = '🔇 未启用'
-    this.vibrateStatus = '📳 就绪'
     this.ttsService.stop()
-    this.ttsService.resetState()
     this.distributedService.stopVibrate()
     this.aiEngine.reset()
   }

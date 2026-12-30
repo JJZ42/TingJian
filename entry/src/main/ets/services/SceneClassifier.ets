@@ -151,7 +151,7 @@ export class SceneClassifier {
   private generateTtsText(sceneType: SceneType, dangerLevel: DangerLevel): string {
     const sceneName: string = SceneLabels.get(sceneType)
     const levelName: string = DangerLabels.get(dangerLevel)
-    return `图片中可能包含${sceneName}，风险提示为${levelName}。结果仅供参考，不代表通行建议。`
+    return `图片中可能包含${sceneName}，规则匹配结果为${levelName}。这是静态图片提示，不代表通行建议。`
   }
 
   private debugString(feats: ImageFeatures): string {
