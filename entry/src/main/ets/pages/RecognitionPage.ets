@@ -7,6 +7,8 @@ import { fileIo } from '@kit.CoreFileKit'
 import { AiEngineService } from '../services/AiEngineService'
 import { TtsService } from '../services/TtsService'
 import { DistributedService } from '../services/DistributedService'
+import { TaskGuard } from '../services/TaskGuard'
+import { DemoReport } from '../services/DemoReport'
 import { DetectionResult, ResultStatus } from '../model/DetectionResult'
 import { SceneType, SceneLabels, DangerLabels, DangerColors, DangerLevel } from '../model/SceneType'
 
@@ -21,6 +23,13 @@ const DEMO_IMAGES: string[] = [
   'demo_vehicle.png'
 ]
 const DEMO_LABELS: string[] = ['人行道', '红绿灯路口', '楼梯', '障碍物', '车辆']
+const DEMO_EXPECTED: SceneType[] = [
+  SceneType.SIDEWALK,
+  SceneType.TRAFFIC_LIGHT,
+  SceneType.STAIRS,
+  SceneType.OBSTACLE,
+  SceneType.VEHICLE
+]
 
 @Entry
 @Component
@@ -36,10 +45,14 @@ struct RecognitionPage {
   @State confidenceText: string = ''
   @State debugInfo: string = ''
   @State demoIndex: number = -1  // -1 = 非demo模式
+  @State demoReportText: string = ''
+  @State noticeText: string = ''  // 独立于结果卡的操作/错误提示
 
   private aiEngine: AiEngineService = new AiEngineService()
   private ttsService: TtsService = new TtsService()
   private distributedService: DistributedService = new DistributedService()
+  private taskGuard: TaskGuard = new TaskGuard()
+  private demoReport: DemoReport = new DemoReport()
 
   build() {
     Column() {
@@ -99,6 +112,7 @@ struct RecognitionPage {
             .borderRadius(8)
             .height(44)
             .padding({ left: 16, right: 16 })
+            .enabled(!this.isProcessing)
             .onClick(() => {
               this.selectFromGallery()
             })
@@ -111,6 +125,7 @@ struct RecognitionPage {
             .height(44)
             .padding({ left: 16, right: 16 })
             .margin({ left: 10 })
+            .enabled(!this.isProcessing)
             .onClick(() => {
               this.startDemo()
             })
@@ -134,6 +149,16 @@ struct RecognitionPage {
         }
         .width('100%')
         .justifyContent(FlexAlign.Center)
+
+        // 操作 / 错误提示独立显示，不依赖结果卡是否出现
+        if (this.noticeText !== '') {
+          Text(this.noticeText)
+            .fontSize(14)
+            .fontColor('#B00020')
+            .margin({ top: 10 })
+            .textAlign(TextAlign.Center)
+            .maxLines(3)
+        }
 
         // 结果卡片
         if (this.showResult) {
@@ -184,6 +209,14 @@ struct RecognitionPage {
               .margin({ top: 8 })
               .textAlign(TextAlign.Center)
               .maxLines(3)
+
+            if (this.demoReportText !== '') {
+              Text(this.demoReportText)
+                .fontSize(12)
+                .fontColor('#333333')
+                .margin({ top: 8 })
+                .width('100%')
+            }
           }
           .width('90%')
           .padding(16)
@@ -234,18 +267,23 @@ struct RecognitionPage {
     .backgroundColor('#FAFAFA')
   }
 
-  /** Demo演示：依次识别5张内置测试图 */
+  /** Demo演示：依次识别5张内置测试图，并按实际结果生成对照报告 */
   private async startDemo(): Promise<void> {
-    if (this.isProcessing) return
+    const token: number = this.taskGuard.tryBegin()
+    if (token < 0) return
     this.isProcessing = true
+    this.noticeText = ''
     this.aiEngine.reset()
     this.showResult = true
+    this.demoReport = new DemoReport()
+    this.demoReportText = ''
 
     try {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext
       const mgr: resourceManager.ResourceManager = ctx.resourceManager
 
       for (let i: number = 0; i < DEMO_IMAGES.length; i++) {
+        if (!this.taskGuard.isActive(token)) return
         this.demoIndex = i
         this.message = `正在识别第${i + 1}/5张：${DEMO_LABELS[i]}...`
         this.ttsStatus = '🔊 识别中...'
@@ -254,21 +292,30 @@ struct RecognitionPage {
         // 从rawfile读取图片
         const rawPath: string = `rawfile/${DEMO_IMAGES[i]}`
         const data: Uint8Array = await mgr.getRawFileContent(rawPath)
+        if (!this.taskGuard.isActive(token)) return
 
-        // 解码并识别
+        // 解码并识别；无论成功失败都释放 PixelMap / ImageSource
         const imageSource: image.ImageSource = image.createImageSource(data.buffer)
         const decodeOptions: image.DecodingOptions = {
           desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
           desiredSize: { width: 768, height: 768 }
         }
-        const pixelMap: image.PixelMap = await imageSource.createPixelMap(decodeOptions)
-        const result: DetectionResult = await this.aiEngine.detect(pixelMap)
+        let pixelMap: image.PixelMap | null = null
+        let result: DetectionResult = DetectionResult.failed('Demo 识别失败')
+        try {
+          pixelMap = await imageSource.createPixelMap(decodeOptions)
+          if (!this.taskGuard.isActive(token)) return
+          result = await this.aiEngine.detect(pixelMap)
+        } finally {
+          if (pixelMap !== null) pixelMap.release()
+          imageSource.release()
+        }
 
-        // 更新UI
-        this.updateUIWithResult(result)
-
-        pixelMap.release()
-        imageSource.release()
+        // 任务已被取消 / 覆盖：丢弃结果，不回写 UI
+        if (!this.taskGuard.isActive(token)) return
+        this.updateUIWithResult(result, token)
+        this.demoReport.record(i, DEMO_EXPECTED[i], result)
+        this.demoReportText = this.demoReport.reportText()
 
         // 每张显示1.5秒
         if (i < DEMO_IMAGES.length - 1) {
@@ -276,16 +323,23 @@ struct RecognitionPage {
         }
       }
 
-      this.message = '✅ Demo 演示完成！共识别5类场景'
+      if (!this.taskGuard.isActive(token)) return
+      this.message = `Demo 演示完成：${this.demoReport.summary()}`
+      this.demoReportText = this.demoReport.reportText()
       this.ttsStatus = '🔇 演示结束'
       this.demoIndex = -1
 
     } catch (e) {
       hilog.error(0x0001, TAG, `Demo error: ${JSON.stringify(e)}`)
-      this.message = 'Demo 演示失败，请重试'
-      this.demoIndex = -1
+      if (this.taskGuard.isActive(token)) {
+        this.showError('Demo 演示失败，请重试')
+        this.demoIndex = -1
+      }
     } finally {
-      this.isProcessing = false
+      this.taskGuard.finish(token)
+      if (!this.taskGuard.isBusy()) {
+        this.isProcessing = false
+      }
     }
   }
 
@@ -296,65 +350,99 @@ struct RecognitionPage {
   }
 
   private async selectFromGallery(): Promise<void> {
+    const token: number = this.taskGuard.tryBegin()
+    if (token < 0) return
+    this.isProcessing = true
+    this.noticeText = ''
+    this.demoIndex = -1
+    this.demoReport = new DemoReport()
+    this.demoReportText = ''
+    this.aiEngine.reset()  // 清理 Demo 模式的状态污染
+    this.message = '正在打开相册...'
     try {
-      this.isProcessing = true
-      this.demoIndex = -1
-      this.aiEngine.reset()  // 清理 Demo 模式的状态污染
-      this.message = '正在打开相册...'
-
       const photoPicker: photoAccessHelper.PhotoViewPicker = new photoAccessHelper.PhotoViewPicker()
       const result: photoAccessHelper.PhotoSelectResult = await photoPicker.select({
         MIMEType: photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE,
         maxSelectNumber: 1
       })
 
+      // 选择期间被重置 / 取消：丢弃本次结果
+      if (!this.taskGuard.isActive(token)) return
       if (result.photoUris.length === 0) {
         this.message = '未选择图片，请重试'
-        this.isProcessing = false
         return
       }
 
       const uri: string = result.photoUris[0]
       this.message = '正在分析图像...'
-      await this.processImage(uri)
+      await this.processImage(uri, token)
 
     } catch (e) {
       hilog.error(0x0001, TAG, `Gallery error: ${JSON.stringify(e)}`)
-      this.message = '打开相册失败，请确认已授权相册访问权限'
-      this.isProcessing = false
+      if (this.taskGuard.isActive(token)) {
+        this.showError('打开相册失败，请确认已授权相册访问权限')
+      }
+    } finally {
+      this.taskGuard.finish(token)
+      if (!this.taskGuard.isBusy()) {
+        this.isProcessing = false
+      }
     }
   }
 
-  private async processImage(uri: string): Promise<void> {
+  private async processImage(uri: string, token: number): Promise<void> {
+    let file: fileIo.File | null = null
+    let imageSource: image.ImageSource | null = null
+    let pixelMap: image.PixelMap | null = null
     try {
       // 用 fileIo 读取文件字节，避免 createImageSource(uri) 在模拟器上解码失败
-      const file: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY)
+      file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY)
       const stat: fileIo.Stat = fileIo.statSync(file.fd)
       const buf: ArrayBuffer = new ArrayBuffer(stat.size)
-      fileIo.readSync(file.fd, buf)
+      const readLen: number = fileIo.readSync(file.fd, buf)
+      if (readLen <= 0) {
+        throw new Error('empty image data')
+      }
+      const data: ArrayBuffer = readLen === buf.byteLength ? buf : buf.slice(0, readLen)
       fileIo.closeSync(file)
+      file = null
 
-      const imageSource: image.ImageSource = image.createImageSource(buf)
+      imageSource = image.createImageSource(data)
       const decodeOptions: image.DecodingOptions = {
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
         desiredSize: { width: 768, height: 768 }
       }
-      const pixelMap: image.PixelMap = await imageSource.createPixelMap(decodeOptions)
+      pixelMap = await imageSource.createPixelMap(decodeOptions)
+      if (!this.taskGuard.isActive(token)) return
       const result: DetectionResult = await this.aiEngine.detect(pixelMap)
-      this.updateUIWithResult(result)
-      pixelMap.release()
-      imageSource.release()
+      if (!this.taskGuard.isActive(token)) return
+      this.updateUIWithResult(result, token)
     } catch (e) {
       hilog.error(0x0001, TAG, `Process error: ${JSON.stringify(e)}`)
-      this.message = '图像分析失败，请尝试其他图片'
-      this.isProcessing = false
+      if (this.taskGuard.isActive(token)) {
+        this.showError('图像分析失败，请尝试其他图片')
+      }
+    } finally {
+      // 成功 / 失败 / 取消统一清理资源
+      if (file !== null) {
+        try {
+          fileIo.closeSync(file)
+        } catch (e) {
+          hilog.warn(0x0001, TAG, `Close file failed: ${JSON.stringify(e)}`)
+        }
+      }
+      if (pixelMap !== null) {
+        pixelMap.release()
+      }
+      if (imageSource !== null) {
+        imageSource.release()
+      }
     }
   }
 
-  private updateUIWithResult(result: DetectionResult): void {
+  private updateUIWithResult(result: DetectionResult, token: number): void {
     this.debugInfo = result.debugInfo
     this.showResult = true
-    this.isProcessing = false
 
     // 非 OK 结果不展示场景与分数，只展示拒判/失败原因，也不请求震动
     if (result.status !== ResultStatus.OK) {
@@ -369,7 +457,9 @@ struct RecognitionPage {
       if (result.ttsText !== '') {
         this.ttsStatus = '🔔 正在请求提示音...'
         this.ttsService.speak(result.ttsText).then((requested: boolean) => {
-          this.ttsStatus = requested ? '🔔 已请求提示音' : '⚠️ 提示音未播放'
+          if (this.taskGuard.isCurrent(token)) {
+            this.ttsStatus = requested ? '🔔 已请求提示音' : '⚠️ 提示音未播放'
+          }
         })
       }
       return
@@ -388,7 +478,9 @@ struct RecognitionPage {
       this.message = result.ttsText
       this.ttsStatus = '🔔 正在请求提示音...'
       this.ttsService.speak(result.ttsText).then((requested: boolean) => {
-        this.ttsStatus = requested ? '🔔 已请求提示音（非语音）' : '⚠️ 提示音未播放'
+        if (this.taskGuard.isCurrent(token)) {
+          this.ttsStatus = requested ? '🔔 已请求提示音（非语音）' : '⚠️ 提示音未播放'
+        }
       })
     } else {
       this.message = `图像提示：${sceneName}`
@@ -399,23 +491,40 @@ struct RecognitionPage {
       this.vibrateStatus = '📳 正在请求震动...'
       const intensity: number = result.dangerLevel >= DangerLevel.DANGER ? 255 : 150
       this.distributedService.vibrate(500, intensity).then((requested: boolean) => {
-        this.vibrateStatus = requested ? '📳 已请求震动' : '⚠️ 震动请求失败'
+        if (this.taskGuard.isCurrent(token)) {
+          this.vibrateStatus = requested ? '📳 已请求震动' : '⚠️ 震动请求失败'
+        }
       })
     } else {
       this.vibrateStatus = '📳 无需震动'
     }
   }
 
+  /** 操作 / 错误提示：独立于结果卡显示，首次操作失败也可见 */
+  private showError(text: string): void {
+    this.noticeText = text
+    this.message = text
+  }
+
   private resetResult(): void {
+    // 取消在途任务：旧令牌立即失效，任何后续异步回调不再能写 UI
+    this.taskGuard.cancel()
+    this.isProcessing = false
     this.showResult = false
     this.demoIndex = -1
+    this.demoReport = new DemoReport()
+    this.demoReportText = ''
+    this.noticeText = ''
     this.sceneText = '等待识别...'
     this.dangerText = '--'
     this.dangerColor = '#888888'
     this.confidenceText = ''
+    this.debugInfo = ''
     this.message = '点击下方按钮开始场景识别'
     this.ttsStatus = '🔇 就绪'
     this.vibrateStatus = '📳 就绪'
+    this.ttsService.stop()
+    this.distributedService.stopVibrate()
     this.aiEngine.reset()
   }
 }
