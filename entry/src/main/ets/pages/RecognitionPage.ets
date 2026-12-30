@@ -10,6 +10,7 @@ import { DistributedService } from '../services/DistributedService'
 import { TaskGuard } from '../services/TaskGuard'
 import { DemoReport } from '../services/DemoReport'
 import { DetectionResult, ResultStatus } from '../model/DetectionResult'
+import { FeedbackState } from '../model/FeedbackState'
 import { SceneType, SceneLabels, DangerLabels, DangerColors, DangerLevel } from '../model/SceneType'
 
 const TAG = 'RecognitionPage'
@@ -38,7 +39,7 @@ struct RecognitionPage {
   @State sceneText: string = '等待识别...'
   @State dangerText: string = '--'
   @State dangerColor: string = '#888888'
-  @State ttsStatus: string = '🔇 就绪'
+  @State ttsStatus: string = '🔇 未启用'
   @State vibrateStatus: string = '📳 就绪'
   @State isProcessing: boolean = false
   @State showResult: boolean = false
@@ -53,6 +54,19 @@ struct RecognitionPage {
   private distributedService: DistributedService = new DistributedService()
   private taskGuard: TaskGuard = new TaskGuard()
   private demoReport: DemoReport = new DemoReport()
+
+  aboutToAppear(): void {
+    this.ttsService.setStateListener((state: FeedbackState): void => {
+      this.ttsStatus = this.speechLabel(state)
+    })
+    this.ttsStatus = this.speechLabel(this.ttsService.getState())
+  }
+
+  aboutToDisappear(): void {
+    this.taskGuard.cancel()
+    this.ttsService.shutdown()
+    this.distributedService.stopVibrate()
+  }
 
   build() {
     Column() {
@@ -455,12 +469,8 @@ struct RecognitionPage {
       this.ttsStatus = '🔇 未播报'
       this.vibrateStatus = '📳 未请求'
       if (result.ttsText !== '') {
-        this.ttsStatus = '🔔 正在请求提示音...'
-        this.ttsService.speak(result.ttsText).then((requested: boolean) => {
-          if (this.taskGuard.isCurrent(token)) {
-            this.ttsStatus = requested ? '🔔 已请求提示音' : '⚠️ 提示音未播放'
-          }
-        })
+        // 状态由 TtsService 状态机回调更新（已请求 → 播放中 → 已完成 / 失败 / 已停止）
+        this.ttsService.speak(result.ttsText)
       }
       return
     }
@@ -476,12 +486,7 @@ struct RecognitionPage {
 
     if (result.ttsText !== '') {
       this.message = result.ttsText
-      this.ttsStatus = '🔔 正在请求提示音...'
-      this.ttsService.speak(result.ttsText).then((requested: boolean) => {
-        if (this.taskGuard.isCurrent(token)) {
-          this.ttsStatus = requested ? '🔔 已请求提示音（非语音）' : '⚠️ 提示音未播放'
-        }
-      })
+      this.ttsService.speak(result.ttsText)
     } else {
       this.message = `图像提示：${sceneName}`
       this.ttsStatus = '🔇 冷却期内不重复提示'
@@ -506,6 +511,19 @@ struct RecognitionPage {
     this.message = text
   }
 
+  /** 语音反馈通道状态 → 状态栏文案 */
+  private speechLabel(state: FeedbackState): string {
+    switch (state) {
+      case FeedbackState.REQUESTED: return '🔊 已请求语音'
+      case FeedbackState.PLAYING: return '🔊 语音播放中'
+      case FeedbackState.COMPLETED: return '🔇 语音已播完'
+      case FeedbackState.STOPPED: return '🔇 语音已停止'
+      case FeedbackState.FAILED: return '⚠️ 语音播放失败'
+      case FeedbackState.IDLE: return '🔇 未启用'
+      default: return '🔇 未启用'
+    }
+  }
+
   private resetResult(): void {
     // 取消在途任务：旧令牌立即失效，任何后续异步回调不再能写 UI
     this.taskGuard.cancel()
@@ -521,9 +539,10 @@ struct RecognitionPage {
     this.confidenceText = ''
     this.debugInfo = ''
     this.message = '点击下方按钮开始场景识别'
-    this.ttsStatus = '🔇 就绪'
+    this.ttsStatus = '🔇 未启用'
     this.vibrateStatus = '📳 就绪'
     this.ttsService.stop()
+    this.ttsService.resetState()
     this.distributedService.stopVibrate()
     this.aiEngine.reset()
   }
