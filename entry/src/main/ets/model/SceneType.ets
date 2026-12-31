@@ -11,6 +11,7 @@ export enum SceneType {
 }
 
 export enum DangerLevel {
+  UNKNOWN = -1,
   SAFE = 0,
   CAUTION = 1,
   WARNING = 2,
@@ -33,11 +34,13 @@ export class SceneLabels {
 export class DangerLabels {
   static get(level: DangerLevel): string {
     switch (level) {
-      case DangerLevel.SAFE: return '安全'
-      case DangerLevel.CAUTION: return '注意'
-      case DangerLevel.WARNING: return '警告'
-      case DangerLevel.DANGER: return '危险'
-      default: return '未知'
+      // 文案只描述规则命中结果，不冒充真实世界的安全/风险结论
+      case DangerLevel.SAFE: return '未命中高风险规则'
+      case DangerLevel.CAUTION: return '命中注意规则'
+      case DangerLevel.WARNING: return '命中警告规则'
+      case DangerLevel.DANGER: return '命中危险规则'
+      case DangerLevel.UNKNOWN: return '未评估'
+      default: return '未评估'
     }
   }
 }
@@ -45,11 +48,13 @@ export class DangerLabels {
 export class DangerColors {
   static get(level: DangerLevel): string {
     switch (level) {
-      case DangerLevel.SAFE: return '#00C853'
-      case DangerLevel.CAUTION: return '#FFAB00'
-      case DangerLevel.WARNING: return '#FF6D00'
-      case DangerLevel.DANGER: return '#D50000'
-      default: return '#888888'
+      // 深色文字保证白底对比度，颜色只做辅助标记
+      case DangerLevel.SAFE: return '#1B5E20'
+      case DangerLevel.CAUTION: return '#8A6D00'
+      case DangerLevel.WARNING: return '#B34700'
+      case DangerLevel.DANGER: return '#B71C1C'
+      case DangerLevel.UNKNOWN: return '#555555'
+      default: return '#555555'
     }
   }
 }
@@ -62,7 +67,8 @@ export class SceneDefaultDanger {
       case SceneType.STAIRS: return DangerLevel.DANGER
       case SceneType.OBSTACLE: return DangerLevel.WARNING
       case SceneType.VEHICLE: return DangerLevel.DANGER
-      default: return DangerLevel.SAFE
+      case SceneType.UNKNOWN: return DangerLevel.UNKNOWN
+      default: return DangerLevel.UNKNOWN
     }
   }
 }

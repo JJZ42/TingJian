@@ -2,7 +2,7 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "视障人士场景识别助手"
+      "value": "听·见：实验性静态图片规则提示原型"
     },
     {
       "name": "EntryAbility_desc",
@@ -26,7 +26,7 @@
     },
     {
       "name": "vibrate_permission_reason",
-      "value": "需要在危险场景下通过震动提醒您"
+      "value": "规则匹配到警告或危险等级时请求震动提醒"
     }
   ]
 }

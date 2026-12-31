@@ -20,7 +20,7 @@ struct SceneRecognitionCard {
           .fontColor('#1A237E')
           .margin({ top: 4 })
 
-        Text('场景识别助手')
+        Text('静态图片提示原型')
           .fontSize(11)
           .fontColor('#666666')
           .margin({ top: 2 })
