@@ -30,6 +30,40 @@ export default function featureExtractorTest() {
       expect(f.meanBrightness > 127 && f.meanBrightness < 129).assertTrue();
     });
 
+    it('block_averaged_edges_are_stable_for_scaled_texture', 0, () => {
+      // 512×512 的 16px 三色方格（等价于 256 原图最近邻放大 2 倍）。
+      // 规范网格按 2×2 块平均回 256 后，边缘密度应与 768 口径同量级（约 0.227），
+      // 不再出现最近邻放大导致 ed 跌到 0.155 的缩放敏感问题。
+      const w: number = 512;
+      const h: number = 512;
+      const px: Uint8Array = new Uint8Array(w * h * 4);
+      for (let y: number = 0; y < h; y++) {
+        for (let x: number = 0; x < w; x++) {
+          const band: number = (Math.floor(x / 16) + Math.floor(y / 16)) % 3;
+          let r: number = 40;
+          let g: number = 40;
+          let b: number = 40;
+          if (band === 1) {
+            r = 200;
+            g = 200;
+            b = 200;
+          } else if (band === 2) {
+            r = 80;
+            g = 180;
+            b = 80;
+          }
+          const off: number = (y * w + x) * 4;
+          px[off] = r;
+          px[off + 1] = g;
+          px[off + 2] = b;
+          px[off + 3] = 255;
+        }
+      }
+      const f = FeatureExtractor.extract(px, w, h);
+      expect(f.edgeDensity > 0.2 && f.edgeDensity < 0.26).assertTrue();
+      expect(f.botThirdEdgeDensity > 0.19 && f.botThirdEdgeDensity < 0.26).assertTrue();
+    });
+
     it('all_ratios_stay_in_unit_interval', 0, () => {
       const w: number = 5;
       const h: number = 7;

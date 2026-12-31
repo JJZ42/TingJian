@@ -124,5 +124,62 @@ export default function sceneClassifierTest() {
       expect(SceneDefaultDanger.get(SceneType.UNKNOWN)).assertEqual(DangerLevel.UNKNOWN);
       expect(DangerLabels.get(DangerLevel.UNKNOWN)).assertEqual('未评估');
     });
+
+    it('nearest_scaled_obstacle_is_supported_after_edge_normalization', 0, () => {
+      // 模拟器截图实测：最近邻/盒式放大后障碍物特征为 ed=0.155→规范化后约 0.227，
+      // bed≈0.221，bv=66，sp=0；按规范化阈值应识别为障碍物，而非证据不足。
+      const c = new SceneClassifier();
+      const r = c.classify(demoFeatures(126, 126, 126, 0.227, 66, 0.33, 0.221, 126));
+      expect(r.status).assertEqual(ResultStatus.OK);
+      expect(r.sceneType).assertEqual(SceneType.OBSTACLE);
+      expect(r.dangerLevel).assertEqual(DangerLevel.WARNING);
+      expect(r.shouldVibrate).assertEqual(true);
+    });
+
+    it('screenshot_like_flat_ui_is_refused_as_insufficient', 0, () => {
+      // 模拟器把应用首页截图解码为 768 后的规范化特征：
+      // tB≈200 mB≈226 bB≈250 ed≈0.074 bv≈59 dr≈0.08 bed≈0.016 sp≈50。
+      // 大面积浅色界面 + 少量 UI 线条，不是有纹理的户外人行道。
+      const c = new SceneClassifier();
+      const r = c.classify(demoFeatures(200, 226, 250, 0.074, 59, 0.08, 0.016, 222));
+      expect(r.status).assertEqual(ResultStatus.INSUFFICIENT);
+      expect(r.sceneType).assertEqual(SceneType.UNKNOWN);
+      expect(r.dangerLevel).assertEqual(DangerLevel.UNKNOWN);
+      expect(r.shouldVibrate).assertEqual(false);
+      expect(r.confidence).assertEqual(0);
+    });
+
+    it('screenshot_like_dense_ui_is_refused_as_insufficient', 0, () => {
+      // 更密集的界面截图（结果页/演示页，来自附件 gallery.jpeg 的 768 特征）：
+      // tB≈200 mB≈224 bB≈244 ed≈0.149 bv≈63 dr≈0.08 sp≈44 mean≈222。
+      // 边缘比首页截图多，单靠 ed 门槛会落进人行道兜底；高亮+低暗部门控应直接拒判。
+      const c = new SceneClassifier();
+      const r = c.classify(demoFeatures(200, 224, 244, 0.149, 63, 0.08, 0.197, 222));
+      expect(r.status).assertEqual(ResultStatus.INSUFFICIENT);
+      expect(r.sceneType).assertEqual(SceneType.UNKNOWN);
+      expect(r.dangerLevel).assertEqual(DangerLevel.UNKNOWN);
+      expect(r.shouldVibrate).assertEqual(false);
+      expect(r.confidence).assertEqual(0);
+    });
+
+    it('textured_outdoor_sidewalk_still_matches_sidewalk', 0, () => {
+      // 真实人行道+树基线：不能因收紧截图负例而把正常户外纹理一并拒掉。
+      const c = new SceneClassifier();
+      const r = c.classify(demoFeatures(121, 102, 149, 0.277, 57, 0.10, 0.10, 124));
+      expect(r.status).assertEqual(ResultStatus.OK);
+      expect(r.sceneType).assertEqual(SceneType.SIDEWALK);
+      expect(r.dangerLevel).assertEqual(DangerLevel.SAFE);
+    });
+
+    it('real_flat_stairs_photo_stays_stairs', 0, () => {
+      // 模拟器相册真实楼梯照：tB=128 mB=128 bB=133 ed=0.037 bv=43 bed=0.052
+      // dr=0.02 sp=5。旧阈值 bv>40 叠加 10% 裕度要求 bv≥44，会把这张低纹理
+      // 楼梯照片拒掉；阈值调整为 38 后，真实照片与演示楼梯样图都能稳定识别。
+      const c = new SceneClassifier();
+      const r = c.classify(demoFeatures(128, 128, 133, 0.037, 43, 0.02, 0.052, 129));
+      expect(r.status).assertEqual(ResultStatus.OK);
+      expect(r.sceneType).assertEqual(SceneType.STAIRS);
+      expect(r.dangerLevel).assertEqual(DangerLevel.DANGER);
+    });
   });
 }

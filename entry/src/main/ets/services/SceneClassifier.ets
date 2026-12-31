@@ -20,17 +20,18 @@ const DECISION_MARGIN: number = 0.10
  * - 画面缺信息或未命中任何规则 → INSUFFICIENT + DangerLevel.UNKNOWN（未评估），不回退成 SAFE；
  * - 文案只陈述「图片中可能包含…」，不再给出「可以安全通行 / 请绕行 / 请立即停止」等行动指令。
  *
- * Demo实测 (768px, step=2, edge_thr=18):
- *   SIDEWALK:    tB=155 mB=198 bB=178 ed=0.007 bv=24  dr=0.00 drop=-0.15 sp=43
- *   TRAFFIC:     tB=187 mB=113 bB=102 ed=0.017 bv=47  dr=0.00 drop= 0.46 sp=85
- *   STAIRS:      tB=196 mB=127 bB=58  ed=0.036 bv=72  dr=0.26 drop= 0.70 sp=138
- *   OBSTACLE:    tB=126 mB=126 bB=126 ed=0.294 bv=64  dr=0.28 drop=-0.00 sp=0
- *   VEHICLE:     tB=80  mB=46  bB=76  ed=0.040 bv=36  dr=0.38 drop= 0.05 sp=34
+ * Demo实测 (768px 解码，边缘特征为 256 规范网格的块平均口径，edge_thr=18)：
+ *   SIDEWALK:    tB=155 mB=198 bB=178 ed≈0.007–0.011 bv=24  dr=0.00 drop=-0.15 sp=43
+ *   TRAFFIC:     tB=187 mB=113 bB=102 ed≈0.012–0.020 bv=47  dr=0.00 drop= 0.46 sp=85
+ *   STAIRS:      tB=196 mB=127 bB=58  ed≈0.027–0.031 bv=72  dr=0.26 drop= 0.70 sp=138
+ *   OBSTACLE:    tB=126 mB=126 bB=126 ed=0.227 bv=64  dr≈0.28–0.33 drop=-0.00 sp=0
+ *   VEHICLE:     tB=80  mB=46  bB=76  ed=0.030 bv=36  dr=0.38 drop= 0.05 sp=34
  *
- * 真实照片实测:
- *   夜间红灯:     tB=49  mB=71  bB=141 ed=0.264 bv=63  dr=0.37 drop=-1.88 sp=92
- *   人行道+树:    tB=121 mB=102 bB=149 ed=0.277 bv=57  dr=0.10 drop=-0.23 sp=48
- *   真实障碍物:    tB=114 mB=134 bB=142 ed=0.383 bv=52  dr=0.12 drop=-0.25 sp=28
+ * 真实照片实测（模拟器相册，规范化口径）:
+ *   夜间红灯:     tB=49  mB=71  bB=141 ed=0.261 bv=63  dr=0.37 drop=-1.88 sp=92
+ *   人行道+树:    tB=121 mB=102 bB=149 ed=0.252 bv=57  dr=0.10 drop=-0.23 sp=48
+ *   真实障碍物:    tB=114 mB=134 bB=142 ed=0.352 bv=52  dr=0.12 drop=-0.25 sp=28
+ *   真实楼梯:     tB=128 mB=128 bB=133 ed=0.037 bv=43  dr=0.02 drop=-0.04 sp=5
  */
 export class SceneClassifier {
   classify(feats: ImageFeatures): DetectionResult {
@@ -38,6 +39,12 @@ export class SceneClassifier {
     if (feats.brightnessVariance < MIN_BRIGHTNESS_VARIANCE &&
       feats.edgeDensity < MIN_EDGE_DENSITY) {
       return this.insufficient('画面缺少可用特征，可能是过暗、过曝或纯色画面', feats)
+    }
+    // 0b. 大面积白底界面 / 过曝门控：整体极亮且几乎无暗部，不作为道路场景证据。
+    // 应用首页/结果页截图实测 mean≈222–225、darkRatio≈0.08；正常户外人行道
+    // mean≈124–177，可区分。偏亮的真实照片按「证据不足」保守拒判。
+    if (feats.meanBrightness > 210 && feats.darkRatio < 0.12) {
+      return this.insufficient('画面整体过亮或呈大面积浅色界面，无法判断真实场景', feats)
     }
 
     const mb: number = feats.meanBrightness
@@ -56,18 +63,18 @@ export class SceneClassifier {
     let sceneType: SceneType = SceneType.UNKNOWN
     let confidence: number = 0
 
-    // 1a. 高边缘且集中于下半部 → 障碍物（Demo ed=0.29 bed=0.29, 真实 ed=0.38 bed=0.41）
-    if (this.above(ed, 0.25) && this.above(bed, 0.25)) {
+    // 1a. 高边缘且集中于下半部 → 障碍物（规范网格下 Demo ed≈0.227 bed≈0.221）
+    if (this.above(ed, 0.18) && this.above(bed, 0.18)) {
       sceneType = SceneType.OBSTACLE
       confidence = Math.min(0.9, ed * 1.5 + 0.3)
     }
-    // 1b. 高边缘且三段均匀 → 障碍物备用（防止设备ed漂移导致UNKNOWN）
-    else if (this.above(ed, 0.2) && this.below(spread, 30)) {
+    // 1b. 高边缘且三段均匀 → 障碍物备用（防止设备解码/缩放差异导致UNKNOWN）
+    else if (this.above(ed, 0.15) && this.below(spread, 30)) {
       sceneType = SceneType.OBSTACLE
       confidence = Math.min(0.85, ed + 0.3)
     }
-    // 1c. 三段完美一致+有纹理 → 障碍物（只有Demo障碍物 sp=0，其他 sp≥5）
-    else if (this.above(ed, 0.15) && this.below(spread, 5) && this.above(bv, 50)) {
+    // 1c. 三段完美一致+有纹理 → 障碍物（只有障碍物样图 sp=0，其他 sp≥5）
+    else if (this.above(ed, 0.10) && this.below(spread, 5) && this.above(bv, 50)) {
       sceneType = SceneType.OBSTACLE
       confidence = Math.min(0.8, bv / 80 + 0.2)
     }
@@ -86,8 +93,9 @@ export class SceneClassifier {
       sceneType = SceneType.STAIRS
       confidence = Math.min(0.85, botDrop + 0.1)
     }
-    // 4b. 平面纹理: 有方差但极低边缘 → 楼梯（真实 bv=43, ed=0.03, sp=5）
-    else if (this.above(bv, 40) && this.below(ed, 0.05) && this.below(dr, 0.1) && this.below(spread, 15)) {
+    // 4b. 平面纹理: 有方差但极低边缘 → 楼梯（真实照片 bv=43, ed=0.037, sp=5；
+    // 阈值取 38 以让 bv=43 在 10% 裕度门控下仍能通过）
+    else if (this.above(bv, 38) && this.below(ed, 0.05) && this.below(dr, 0.1) && this.below(spread, 15)) {
       sceneType = SceneType.STAIRS
       confidence = Math.min(0.75, bv / 80 + 0.2)
     }
@@ -103,7 +111,9 @@ export class SceneClassifier {
       confidence = Math.min(0.85, 0.95 - ed * 10)
     }
     // 7. 户外场景: 不暗+中等跨度+有纹理 → 人行道（真实 dr=0.10, sp=48, bv=57）
-    else if (this.below(dr, 0.15) && this.below(spread, 60) && this.above(bv, 30)) {
+    // 必须同时有足够边缘密度：纯白界面+少量文字线条的截图 ed≈0.074，不能当人行道
+    else if (this.below(dr, 0.15) && this.below(spread, 60) && this.above(bv, 30) &&
+      this.above(ed, 0.08)) {
       sceneType = SceneType.SIDEWALK
       confidence = 0.55
     }

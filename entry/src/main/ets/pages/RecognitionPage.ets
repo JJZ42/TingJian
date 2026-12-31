@@ -86,7 +86,9 @@ struct RecognitionPage {
       .justifyContent(FlexAlign.Center)
       .padding({ left: 16, right: 16 })
 
-      Column() {
+      // 内容区可滚动；页脚独立占位，避免长报告/大字体下与结果末行重叠
+      Scroll() {
+        Column() {
         // 预览区：Demo模式显示测试图名称
         Column() {
           if (this.demoIndex >= 0) {
@@ -226,7 +228,6 @@ struct RecognitionPage {
               .fontColor('#555555')
               .margin({ top: 8 })
               .textAlign(TextAlign.Center)
-              .maxLines(3)
 
             Text('静态图片规则实验 · 非安全评估 · 不得作为行动依据')
               .fontSize(12)
@@ -257,14 +258,15 @@ struct RecognitionPage {
           .alignItems(HorizontalAlign.Start)
         }
 
-        // 状态指示
-        Row() {
+        // 状态指示：大字体下允许换行，避免窄屏被挤出可视区域
+        Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Center, alignItems: ItemAlign.Center }) {
           Text(this.ttsStatus)
             .fontSize(13)
             .fontColor('#666666')
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })
             .backgroundColor('#F0F0F0')
             .borderRadius(16)
+            .margin({ left: 6, right: 6, top: 4, bottom: 4 })
 
           Text(this.vibrateStatus)
             .fontSize(13)
@@ -272,19 +274,25 @@ struct RecognitionPage {
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })
             .backgroundColor('#F0F0F0')
             .borderRadius(16)
-            .margin({ left: 12 })
+            .margin({ left: 6, right: 6, top: 4, bottom: 4 })
         }
         .width('100%')
-        .justifyContent(FlexAlign.Center)
-        .margin({ top: 14 })
+        .margin({ top: 10 })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20 })
       }
       .width('100%')
       .layoutWeight(1)
-      .padding({ left: 20, right: 20 })
+      .align(Alignment.Top)
+      .scrollBar(BarState.Auto)
+      .edgeEffect(EdgeEffect.Spring)
 
       Text('听·见 · 静态图片规则原型（非安全评估）')
         .fontSize(11)
         .fontColor('#AAAAAA')
+        .width('100%')
+        .textAlign(TextAlign.Center)
         .margin({ bottom: 12 })
     }
     .width('100%')

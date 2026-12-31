@@ -136,7 +136,7 @@ Demo 是固定合成图的流程演示，不代表真实环境识别能力；`ge
 - **去重修复**：去重从 `SceneClassifier` 拆到 `ResultDedup`；同一事件（状态 + 场景 + 规则等级）在 2000 ms 冷却期内只提示一次，后续帧返回静默副本；场景变化或规则等级升高立即提示。
 - **规则提示文案**：`DangerLabels` 不再输出「低风险/注意/警告/危险」这类世界风险结论，改为「未命中高风险规则 / 命中注意规则 / 命中警告规则 / 命中危险规则 / 未评估」；界面「置信度」改为「规则匹配分数」，明确它只是启发式分支公式的得分，不是校准概率；页面标签为「规则提示」。
 - **反馈状态**：`TtsService` 接入 CoreSpeechKit 离线 TTS，`FeedbackTracker` 区分 未启用 / 已请求 / 播放中 / 停止中 / 已完成 / 已停止 / 停止未确认 / 状态未确认 / 失败；`DistributedService.vibrate` 返回是否成功发起请求，stopVibrate 异步等待并捕获失败。状态栏不再用 600 ms 定时器伪造「已震动」。
-- **测试**：新增 hypium 本地单测 62 项（`FeatureExtractor` 4、`SceneClassifier` 8、`ResultDedup` 7、`TaskGuard` 5、`DemoReport` 4、`FeedbackTracker` 15、`TtsServiceCore` 15、`VibrationCore` 4），加原模板 1 项；本机 API 24 工具链实测 **63/63 通过、0 失败**。其中 TTS 服务核心用假引擎 + 假时钟、震动核心用假平台端口做服务级测试，详见「第二轮复核修复」「第三轮复核修补」与「队友验收修复」。
+- **测试**：新增 hypium 本地单测 68 项（`FeatureExtractor` 5、`SceneClassifier` 13、`ResultDedup` 7、`TaskGuard` 5、`DemoReport` 4、`FeedbackTracker` 15、`TtsServiceCore` 15、`VibrationCore` 4），加原模板 1 项；本机 API 24 工具链实测 **69/69 通过、0 失败**。其中 TTS 服务核心用假引擎 + 假时钟、震动核心用假平台端口做服务级测试，详见「第二轮复核修复」「第三轮复核修补」「队友验收修复」与「模拟器复测修复」。
 
 ### 任务状态与 Demo 对照（2026-12-29 第二批）
 
@@ -197,11 +197,20 @@ Demo 是固定合成图的流程演示，不代表真实环境识别能力；`ge
 - **收窄非 OK 分支的停播条件**：`RecognitionPage.updateUIWithResult` 由无条件 `else` 改为 `else if (failed)`。仅当识别失败（`FAILED`）且没有新语音文本时调用 `ttsService.stop()`；`INSUFFICIENT` 在 2 秒冷却期内的静默副本（`ttsText` 为空）不再打断第一条提示的朗读，冷却结束或事件变化产生新文本时仍正常播报。
 - **验证**：API 24 清洁构建 `BUILD SUCCESSFUL`；Hypium **63/63** 通过（既有用例数不变）。队友提供的宿主模拟脚本 `page-check.cjs` 通过；`demo-cooldown.cjs` 冷却与失败对照从修复前的 **3/5**（1500 ms、1999 ms 两条重复拒判误停）提升到 **5/5**：失败帧仍停播、重复拒判 1500/1999 ms 保持原朗读、2000 ms 冷却结束后重新播报、重复 OK 帧保持原朗读。真机朗读、振动、读屏和 Demo 实测仍待验。
 
+### 模拟器复测修复（2026-12-31 第六轮）
+
+- **页面可滚动、页脚独立占位**：`RecognitionPage` 的内容区包进 `Scroll`（`Alignment.Top`、自动滚动条、弹簧边缘效果），页脚固定在滚动区外；状态标签改为可换行的 `Flex`，移除结果正文的 `maxLines(3)`。默认字号与系统“特大”字体下，五条 Demo 结果、免责声明、语音/振动状态均可通过滚动完整查看，重置按钮可用；`AppScope/app.json5` 增加 `configuration`，配置 `fontSizeScale: followSystem`、`fontSizeMaxScale: 2`。
+- **边缘特征缩放归一化（修障碍物拒判）**：模拟器（Pura 90，HarmonyOS 6.1.1 API 24）实际把 256×256 样图按最近邻/盒式放大到 768×768，原位采样 `step=2` 的边缘密度会从双线性的 `ed=0.294` 跌到 `0.155`，落在 10% 裕度门控下被拒判。`FeatureExtractor` 改为先做 `block×block` 块平均得到约 256 边的规范亮度网格，再在网格上统计 `edgeDensity` / `horizontalEdgeRatio` / `botThirdEdgeDensity`；`SceneClassifier` 的障碍物三条分支阈值同步换算为规范化口径（`0.18/0.18`、`0.15`、`0.10`）。同一障碍物样图在最近邻、双线性、Lanczos 下 `ed≈0.227`，模拟器第 4 帧识别为「障碍物·命中警告规则·64 分」，Demo 由 4/5 恢复为 **5/5**（未改动任何样图、未按文件名设特例）。
+- **无关界面截图拒判**：`SceneClassifier` 的人行道兜底规则（规则 7）补上 `edgeDensity > 0.08` 的纹理门槛；另加高亮+低暗部门控（`meanBrightness > 210 && darkRatio < 0.12` → 证据不足），覆盖边缘更密的界面截图或过曝画面。模拟器系统截屏得到的首页特征 `tB=202 mB=229 bB=250 ed=0.069 bv=59 dr=0.08 sp=48` 与结果页截图 `tB=202 mB=227 bB=242 ed=0.157 bv=64 dr=0.08 sp=40` 均返回「证据不足 / 未评估」；真实人行道+树照片（`ed=0.252`）仍为人行道。
+- **真实楼梯照片回归**：核对模拟器相册 4 张真实照片时发现低纹理楼梯照 `bv=43` 被 `above(bv, 40)` 的 10% 裕度要求（实际需 ≥44）误拒；规则 4b 的方差阈值调整为 `38` 后，真实楼梯照与演示楼梯样图均稳定命中「楼梯·命中危险规则」。
+- **振动权限与失败提示核对**：`module.json5` 已声明 `ohos.permission.VIBRATE`；模拟器 `sensorList.json` 无振动器，系统 `VibratorServiceClient` 返回 `ret:-1`，应用按设计显示「⚠️ 震动请求失败」，不是权限缺失。真机振动/朗读/读屏仍待验。
+- **验证**：Hypium 63 → **69/69**（新增 `FeatureExtractor` 1 条、`SceneClassifier` 5 条：最近邻障碍物、稀疏/密集截图负例、真实人行道对照、真实楼梯对照）；`page-check.cjs` 与 `demo-cooldown.cjs` 5/5 继续通过。模拟器实测：标准字号 Demo 5/5（第 4 帧障碍物 ed=0.227、64 分命中）、大字体（系统“特大”）Demo 5/5 且五条报告/免责声明/反馈状态可滚动查看、重置可用；相册首页与结果页截图两类负例均拒判；4 张真实照片（人行道/障碍物/夜间红绿灯/楼梯）均命中。
+
 ### 仍未解决（如实声明）
 
 - 未接入任何端侧模型，规则树仍是启发式原型；五张基准图来自同一组合成样本，不能作为准确率证据。
 - 三段灰带（200/150/100）仍会被判为「红绿灯路口·命中注意规则」；更多亮度 / 尺度变体会拒判或误判，需要用独立数据验证。
-- DevEco API 24 编译与 Hypium 本地单测已通过；真机渲染、读屏、真实声音 / 振动与 TTS 朗读尚未验证（CoreSpeechKit TTS 不支持模拟器）。相机实时取帧、元服务卡片状态同步、手表协同仍未实现。
+- DevEco API 24 编译、Hypium 本地单测与 HarmonyOS 6.1.1 API 24 手机模拟器（Pura 90）Demo/相册/布局/大字体已实测；真机渲染、读屏、真实声音/振动与 TTS 朗读尚未验证（CoreSpeechKit TTS 不支持模拟器，模拟器无振动器）。相机实时取帧、元服务卡片状态同步、手表协同仍未实现。
 
 ---
 
@@ -209,9 +218,9 @@ Demo 是固定合成图的流程演示，不代表真实环境识别能力；`ge
 
 - 工具链：DevEco Studio 自带 Node / Hvigor / JBR + HarmonyOS 6.1.1 Release SDK 6.1.1.125（API 24）。
 - 构建：`hvigorw clean assembleHap --mode module -p product=default -p module=entry@default --no-daemon` → **BUILD SUCCESSFUL**（生成未签名 HAP；未安装到设备）。
-- 单测：`hvigorw test --mode module -p module=entry@default --no-daemon` → **Tests run: 63, Failure: 0, Error: 0, Pass: 63, Ignore: 0**（含新增 62 项与模板 1 项）。
+- 单测：`hvigorw test --mode module -p module=entry@default --no-daemon` → **Tests run: 69, Failure: 0, Error: 0, Pass: 69, Ignore: 0**（含新增 68 项与模板 1 项）。
 - 服务级测试：`TtsService.test.ets` 用 `FakeEngine` + `FakeScheduler` 注入 `TtsServiceCore`，覆盖 onStart 丢终态、stop 无回执、未确认重试、A/B 物理逻辑分离、共享 pending create 销毁只 shutdown 一次、setListener 失败释放、停止中终态、onError 保留物理通道可重试、旧回调不清新物理登记、停止超时+错误+真实停止恢复、旧语音结束不冒认 B 完成、旧 timer/id 隔离等 15 条；`VibrationCore.test.ets` 用假端口覆盖正常、拒绝、延迟撤销等 4 条。
-- 说明：以上为本机工具链实测；测试运行在宿主环境，仍不覆盖 `RecognitionPage` 页面运行时与真机硬件行为。
+- 说明：单测运行在宿主环境；`RecognitionPage` 页面运行时已由本机 DevEco 模拟器手测覆盖（见第六轮记录），真机硬件行为仍需设备验收。
 
 ---
 
