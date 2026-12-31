@@ -206,6 +206,13 @@ Demo 是固定合成图的流程演示，不代表真实环境识别能力；`ge
 - **振动权限与失败提示核对**：`module.json5` 已声明 `ohos.permission.VIBRATE`；模拟器 `sensorList.json` 无振动器，系统 `VibratorServiceClient` 返回 `ret:-1`，应用按设计显示「⚠️ 震动请求失败」，不是权限缺失。真机振动/朗读/读屏仍待验。
 - **验证**：Hypium 63 → **69/69**（新增 `FeatureExtractor` 1 条、`SceneClassifier` 5 条：最近邻障碍物、稀疏/密集截图负例、真实人行道对照、真实楼梯对照）；`page-check.cjs` 与 `demo-cooldown.cjs` 5/5 继续通过。模拟器实测：标准字号 Demo 5/5（第 4 帧障碍物 ed=0.227、64 分命中）、大字体（系统“特大”）Demo 5/5 且五条报告/免责声明/反馈状态可滚动查看、重置可用；相册首页与结果页截图两类负例均拒判；4 张真实照片（人行道/障碍物/夜间红绿灯/楼梯）均命中。
 
+### 结果卡特大字号复审（2026-12-31 第七轮）
+
+蒋君泽在 Pura 90 Pro 模拟器上发现，特大字号下第一张「未命中高风险规则」末尾被裁掉，第五张「命中危险规则」越出卡片。卢镇霆在 Pura 90 上复现并应用蒋君泽提供的两行补丁，将场景和规则提示的容器改为可换行的 `Flex`，保留系统字号。
+
+- Pura 90 模拟器（API 24，1320×2856）上，卡片内容右界为 1135 px。特大字号下，两条提示的右界分别从 1446、1264 px 收回到 916、734 px。标准字号下保持同行。两种字号的 Demo 均命中 5/5，滚动后可见五条报告和反馈状态，重置后结果清空。
+- 布局回归独立于 Hypium。每种字号各跑一次 Demo，在第一张和第五张结果出现时分别执行 `hdc shell uitest dumpLayout`，用 `hdc file recv` 把输出路径对应的文件保存为 `first.json` 和 `fifth.json`。在仓库根目录运行 `node tests/check-result-layout.cjs first.json fifth.json`，检查场景与规则提示的原始横向边界是否在容器内。
+
 ### 仍未解决（如实声明）
 
 - 未接入任何端侧模型，规则树仍是启发式原型；五张基准图来自同一组合成样本，不能作为准确率证据。
@@ -220,7 +227,7 @@ Demo 是固定合成图的流程演示，不代表真实环境识别能力；`ge
 - 构建：`hvigorw clean assembleHap --mode module -p product=default -p module=entry@default --no-daemon` → **BUILD SUCCESSFUL**（生成未签名 HAP；未安装到设备）。
 - 单测：`hvigorw test --mode module -p module=entry@default --no-daemon` → **Tests run: 69, Failure: 0, Error: 0, Pass: 69, Ignore: 0**（含新增 68 项与模板 1 项）。
 - 服务级测试：`TtsService.test.ets` 用 `FakeEngine` + `FakeScheduler` 注入 `TtsServiceCore`，覆盖 onStart 丢终态、stop 无回执、未确认重试、A/B 物理逻辑分离、共享 pending create 销毁只 shutdown 一次、setListener 失败释放、停止中终态、onError 保留物理通道可重试、旧回调不清新物理登记、停止超时+错误+真实停止恢复、旧语音结束不冒认 B 完成、旧 timer/id 隔离等 15 条；`VibrationCore.test.ets` 用假端口覆盖正常、拒绝、延迟撤销等 4 条。
-- 说明：单测运行在宿主环境；`RecognitionPage` 页面运行时已由本机 DevEco 模拟器手测覆盖（见第六轮记录），真机硬件行为仍需设备验收。
+- 单测运行在宿主环境。`RecognitionPage` 的模拟器验证见第六、七轮记录，真机硬件行为仍需设备验收。
 
 ---
 

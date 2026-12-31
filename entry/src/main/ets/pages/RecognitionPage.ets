@@ -188,7 +188,7 @@ struct RecognitionPage {
               .fontColor('#666666')
               .margin({ bottom: 8 })
 
-            Row() {
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
               Text('🟢 场景：')
                 .fontSize(16)
                 .fontColor('#333333')
@@ -200,7 +200,7 @@ struct RecognitionPage {
             .width('100%')
             .margin({ top: 4 })
 
-            Row() {
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
               Text('🧪 规则提示：')
                 .fontSize(16)
                 .fontColor('#333333')
